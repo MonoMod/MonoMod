@@ -1,4 +1,5 @@
-﻿using System;
+﻿using MonoMod.Utils;
+using System;
 using System.Runtime.InteropServices;
 
 namespace MonoMod.Core.Interop
@@ -42,7 +43,13 @@ namespace MonoMod.Core.Interop
         [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "__errno_location")]
         public static extern unsafe int* __errno_location();
 
-        public static unsafe int Errno => *__errno_location();
+        // FreeBSD exports errno through a differently named function
+        [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "__error")]
+        public static extern unsafe int* __error();
+
+        private static readonly bool IsFreeBSD = PlatformDetection.OS.Is(OSKind.FreeBSD);
+
+        public static unsafe int Errno => IsFreeBSD ? *__error() : *__errno_location();
 
         static Unix()
         {
