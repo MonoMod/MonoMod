@@ -414,32 +414,6 @@ namespace MonoMod.Core.Platforms.Systems
 
         private static ReadOnlySpan<byte> NEHTempl => "/tmp/mm-exhelper.so.XXXXXX"u8;
 
-        private sealed class LinuxNativeLibDrop : PosixNativeLibraryDrop
-        {
-            public static readonly LinuxNativeLibDrop Instance = new();
-
-            protected override void CloseFileDescriptor(nint fd)
-            {
-                _ = Unix.Close((int)fd);
-            }
-
-            protected override unsafe nint Mkstemp(Span<byte> template)
-            {
-                int fd;
-                fixed (byte* pTmpl = template)
-                    fd = Unix.MkSTemp(pTmpl);
-
-                if (fd == -1)
-                {
-                    var lastError = Unix.Errno;
-                    var ex = new Win32Exception(lastError);
-                    MMDbgLog.Error($"Could not create temp file: {lastError} {ex}");
-                    throw ex;
-                }
-                return fd;
-            }
-        }
-
         private PosixExceptionHelper CreateNativeExceptionHelper()
         {
             Helpers.Assert(arch is not null);
@@ -455,7 +429,7 @@ namespace MonoMod.Core.Platforms.Systems
             using (var embedded = Assembly.GetExecutingAssembly().GetManifestResourceStream(soname))
             {
                 Helpers.Assert(embedded is not null);
-                fname = LinuxNativeLibDrop.Instance.DropLibrary(embedded, NEHTempl);
+                fname = UnixNativeLibraryDrop.Instance.DropLibrary(embedded, NEHTempl);
             }
 
             if (arch.Target is ArchitectureKind.Arm64)

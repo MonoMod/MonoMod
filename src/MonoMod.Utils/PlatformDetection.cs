@@ -236,8 +236,13 @@ namespace MonoMod.Utils
                 }
                 else if (kernelName.Contains("BSD", StringComparison.Ordinal))
                 { // a BSD kernel
-                    // Note: I'm fairly sure that the different BSDs vary quite a lot, so it may be worth checking with more specificity here
-                    os = OSKind.BSD;
+                    os = kernelName switch
+                    {
+                        "FREEBSD" => OSKind.FreeBSD,
+                        "OPENBSD" => OSKind.OpenBSD,
+                        "NETBSD" => OSKind.NetBSD,
+                        _ => OSKind.BSD,
+                    };
                 }
                 // TODO: fill in other known kernel names
 

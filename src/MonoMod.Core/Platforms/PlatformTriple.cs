@@ -89,7 +89,8 @@ namespace MonoMod.Core.Platforms
                 OSKind.Android => throw new NotImplementedException(),
                 OSKind.OSX => new Systems.MacOSSystem(),
                 OSKind.IOS => throw new NotImplementedException(),
-                OSKind.BSD => throw new NotImplementedException(),
+                OSKind.FreeBSD => new Systems.FreeBSDSystem(),
+                OSKind.BSD or OSKind.OpenBSD or OSKind.NetBSD => throw new NotImplementedException(),
                 OSKind.Windows or OSKind.Wine => new Systems.WindowsSystem(),
                 var kind => throw new PlatformNotSupportedException($"OS kind {kind} not supported"),
             };

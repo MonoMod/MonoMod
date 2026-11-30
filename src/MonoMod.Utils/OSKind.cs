@@ -47,6 +47,31 @@
         /// A BSD kernel.
         /// </summary>
         BSD = 1 << 4 | Posix,
+        /// <summary>
+        /// A FreeBSD kernel.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="OSKindExtensions.GetKernel(OSKind)"/> will return <see cref="BSD"/>, and
+        /// <see cref="OSKindExtensions.GetSubtypeId(OSKind)"/> will return <c>1</c>.
+        /// </remarks>
+        FreeBSD = 0x01 << 5 | BSD,
+        // subtype IDs are tested as flags by Is(), so each one needs its own bit
+        /// <summary>
+        /// An OpenBSD kernel.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="OSKindExtensions.GetKernel(OSKind)"/> will return <see cref="BSD"/>, and
+        /// <see cref="OSKindExtensions.GetSubtypeId(OSKind)"/> will return <c>2</c>.
+        /// </remarks>
+        OpenBSD = 0x02 << 5 | BSD,
+        /// <summary>
+        /// A NetBSD kernel.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="OSKindExtensions.GetKernel(OSKind)"/> will return <see cref="BSD"/>, and
+        /// <see cref="OSKindExtensions.GetSubtypeId(OSKind)"/> will return <c>4</c>.
+        /// </remarks>
+        NetBSD = 0x04 << 5 | BSD,
 
         /// <summary>
         /// A Windows kernel.
