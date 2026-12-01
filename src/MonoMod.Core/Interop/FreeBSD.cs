@@ -14,6 +14,8 @@ namespace MonoMod.Core.Interop
         // MAP_FIXED | MAP_EXCL fails instead of replacing an existing mapping
         public const Unix.MmapFlags MapFixedExcl = Unix.MmapFlags.Fixed | (Unix.MmapFlags)0x4000;
         public const Unix.SysconfName ScPageSize = (Unix.SysconfName)47;
+        // Unix.PipeFlags.CloseOnExec is the Linux value
+        public const Unix.PipeFlags PipeCloseOnExec = (Unix.PipeFlags)0x100000;
 
         private const int KernProcPid = 1;
         public const int KvmeProtRead = 0x1;

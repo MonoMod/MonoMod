@@ -25,13 +25,24 @@ namespace MonoMod.Core.Platforms.Systems
         private readonly QueryingPagedMemoryAllocator allocator;
         public IMemoryAllocator MemoryAllocator => allocator;
 
-        public FreeBSDSystem()
+        private readonly int probeReadFd;
+        private readonly int probeWriteFd;
+
+        public unsafe FreeBSDSystem()
         {
             if (PlatformDetection.Architecture is not ArchitectureKind.x86_64)
                 throw new PlatformNotSupportedException("Only x86_64 is supported on FreeBSD");
 
             pageSize = (nint)Unix.Sysconf(FreeBSD.ScPageSize);
             allocator = new QueryingPagedMemoryAllocator(new PageAllocator((uint)pageSize));
+
+            var pipefd = stackalloc int[2];
+            if (Unix.Pipe2(pipefd, FreeBSD.PipeCloseOnExec) == -1)
+            {
+                throw new Win32Exception(Unix.Errno);
+            }
+            probeReadFd = pipefd[0];
+            probeWriteFd = pipefd[1];
 
             defaultAbi = new Abi(
                 new[] { SpecialArgumentKind.ReturnBuffer, SpecialArgumentKind.ThisPointer, SpecialArgumentKind.UserArguments },
@@ -66,27 +77,52 @@ namespace MonoMod.Core.Platforms.Systems
             }
         }
 
+        // Probe pages with a pipe, like LinuxSystem. Reading the whole vmmap is
+        // slow, and this runs for every thunk of every detoured method.
         public nint GetSizeOfReadableMemory(IntPtr start, nint guess)
         {
-            var vmmap = FreeBSD.GetVmMap();
-            if (vmmap is null)
-                return 0;
-
-            nint current = start;
-            nint known = 0;
-            for (var i = FindRegion(vmmap, current); i < vmmap.Length; i++)
+            var currentPage = start & ~(pageSize - 1);
+            if (!PageReadable(currentPage))
             {
-                var entry = vmmap[i];
-                if (entry.Start > current || (entry.Protection & FreeBSD.KvmeProtRead) == 0)
-                    break;
+                return 0;
+            }
+            currentPage += pageSize;
 
-                known += entry.End - current;
-                current = entry.End;
-                if (known >= guess)
-                    break;
+            var known = currentPage - start;
+
+            while (known < guess)
+            {
+                if (!PageReadable(currentPage))
+                {
+                    return known;
+                }
+                known += pageSize;
+                currentPage += pageSize;
             }
 
             return known;
+        }
+
+        // write(2) fails with EFAULT if the source buffer is not readable
+        private unsafe bool PageReadable(nint page)
+        {
+            if (Unix.Write(probeWriteFd, page, 1) == -1)
+            {
+                var lastError = Unix.Errno;
+                if (lastError == 14)
+                { // EFAULT
+                    return false;
+                }
+                throw new Win32Exception(lastError);
+            }
+
+            byte garbage;
+            if (Unix.Read(probeReadFd, new IntPtr(&garbage), 1) == -1)
+            {
+                throw new Win32Exception(Unix.Errno);
+            }
+
+            return true;
         }
 
         // Returns the index of the first region ending above the address, or the length if there is none.
