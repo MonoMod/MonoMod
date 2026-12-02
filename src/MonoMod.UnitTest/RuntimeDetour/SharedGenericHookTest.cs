@@ -138,6 +138,11 @@ namespace MonoMod.UnitTest
                     return "hooked " + await orig(self).ConfigureAwait(false);
                 })))
             {
+                // generated targets must stay alive while the hook is applied
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+
                 Assert.Equal("hooked name String", await new Container<string>().NameAsync().ConfigureAwait(false));
                 Assert.Equal("name Object", await new Container<object>().NameAsync().ConfigureAwait(false));
                 Assert.Equal("hooked name String", new Container<string>().NameAsync().GetAwaiter().GetResult());

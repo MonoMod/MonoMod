@@ -22,6 +22,8 @@ namespace MonoMod.Core.Platforms
         private readonly Dictionary<IntPtr, SharedGenericDispatcher> dispatchers = new();
         private readonly Lock dispatchersLock = new();
 
+        [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+            Justification = "The handle is owned by the box.")]
         private ManagedCoreDetour CreateSharedGenericDetour(MethodBase src, SharedGenericCode code, MethodBase dst,
             RuntimeMethodHandle srcAsyncVariant = default, MethodBase? asyncDst = null, RuntimeMethodHandle asyncDstVariant = default)
         {
@@ -59,7 +61,7 @@ namespace MonoMod.Core.Platforms
                 new(src, srcAsyncVariant, asyncDst, asyncDstVariant, dispatcher.AsyncOrigEntrySlot!.BaseAddress),
                 GetArgumentMap(src, asyncDst), out var handle);
 
-            var box = new SharedGenericDetourBox(this, src, dst, realTarget, dispatcher, asyncRealTarget);
+            var box = new SharedGenericDetourBox(this, src, dst, realTarget, dispatcher, asyncDst, asyncRealTarget);
             if (handle is not null)
             {
                 box.AllocHandles.Add(handle);
@@ -68,9 +70,12 @@ namespace MonoMod.Core.Platforms
         }
 
         private sealed class SharedGenericDetourBox(PlatformTripleDetourFactory factory,
-            MethodBase src, MethodBase dst, MethodBase realDst, SharedGenericDispatcher dispatcher, MethodBase? asyncRealDst = null)
+            MethodBase src, MethodBase dst, MethodBase realDst, SharedGenericDispatcher dispatcher, MethodBase? asyncDst = null, MethodBase? asyncRealDst = null)
             : ManagedDetourBoxBase(factory, src, dst)
         {
+            // may be a generated async wrapper, which the real target only calls through a pointer
+            public readonly MethodBase? AsyncDst = asyncDst;
+
             protected override void ApplyCore()
             {
                 MMDbgLog.Trace($"Applying detour from shared generic instantiation {SrcMethod} to {realDst}");
