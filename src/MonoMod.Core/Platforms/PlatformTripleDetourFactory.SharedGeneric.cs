@@ -22,7 +22,8 @@ namespace MonoMod.Core.Platforms
         private readonly Dictionary<IntPtr, SharedGenericDispatcher> dispatchers = new();
         private readonly Lock dispatchersLock = new();
 
-        private ManagedCoreDetour CreateSharedGenericDetour(MethodBase src, SharedGenericCode code, MethodBase dst)
+        private ManagedCoreDetour CreateSharedGenericDetour(MethodBase src, SharedGenericCode code, MethodBase dst,
+            RuntimeMethodHandle srcAsyncVariant = default, MethodBase? asyncDst = null, RuntimeMethodHandle asyncDstVariant = default)
         {
             if (!triple.SupportedFeatures.Has(ArchitectureFeature.CreateAltEntryPoint))
             {
@@ -40,16 +41,34 @@ namespace MonoMod.Core.Platforms
                 if (!dispatchers.TryGetValue(code.Handle.Value, out dispatcher))
                 {
                     DisableInlining(code.Method, code.Handle);
-                    dispatcher = new SharedGenericDispatcher(this, (IGenericSharingRuntime)triple.Runtime, code, src);
+                    if (asyncDst is not null)
+                    {
+                        DisableInlining(code.Method, srcAsyncVariant);
+                    }
+                    dispatcher = new SharedGenericDispatcher(this, (IGenericSharingRuntime)triple.Runtime, code, srcAsyncVariant, src);
                     dispatchers.Add(code.Handle.Value, dispatcher);
                 }
             }
 
-            return new ManagedCoreDetour(new SharedGenericDetourBox(this, src, dst, realTarget, dispatcher));
+            if (asyncDst is null)
+            {
+                return new ManagedCoreDetour(new SharedGenericDetourBox(this, src, dst, realTarget, dispatcher));
+            }
+
+            var (asyncRealTarget, _) = triple.Runtime.GetAsyncVariantRealDetourTarget(
+                new(src, srcAsyncVariant, asyncDst, asyncDstVariant, dispatcher.AsyncOrigEntrySlot!.BaseAddress),
+                GetArgumentMap(src, asyncDst), out var handle);
+
+            var box = new SharedGenericDetourBox(this, src, dst, realTarget, dispatcher, asyncRealTarget);
+            if (handle is not null)
+            {
+                box.AllocHandles.Add(handle);
+            }
+            return new ManagedCoreDetour(box);
         }
 
         private sealed class SharedGenericDetourBox(PlatformTripleDetourFactory factory,
-            MethodBase src, MethodBase dst, MethodBase realDst, SharedGenericDispatcher dispatcher)
+            MethodBase src, MethodBase dst, MethodBase realDst, SharedGenericDispatcher dispatcher, MethodBase? asyncRealDst = null)
             : ManagedDetourBoxBase(factory, src, dst)
         {
             protected override void ApplyCore()
@@ -57,7 +76,7 @@ namespace MonoMod.Core.Platforms
                 MMDbgLog.Trace($"Applying detour from shared generic instantiation {SrcMethod} to {realDst}");
 
                 dispatcher.EnsureApplied();
-                dispatcher.SetEntry(SrcMethod, realDst);
+                dispatcher.SetEntry(SrcMethod, realDst, asyncRealDst);
             }
 
             protected override void OnBeforeUndo()
@@ -85,18 +104,37 @@ namespace MonoMod.Core.Platforms
             private IntPtr origEntry;
             private bool walking;
 
+            private readonly RuntimeMethodHandle asyncHandle;
+            private readonly MethodInfo? asyncTarget;
+            private readonly RuntimeMethodHandle asyncTargetHandle;
+            public readonly IAllocatedMemory? AsyncOrigEntrySlot;
+
+            private unsafe ref IntPtr AsyncOrigEntry => ref *(IntPtr*)AsyncOrigEntrySlot!.BaseAddress;
+
             private readonly Lock entriesLock = new();
             private readonly Dictionary<MethodBase, IntPtr> entries = new();
+            private readonly Dictionary<MethodBase, IntPtr> asyncEntries = new();
             private readonly Dictionary<IntPtr, MethodBase> instantiations = new();
             private Dictionary<IntPtr, IntPtr> table = new();
+            private Dictionary<IntPtr, IntPtr> asyncTable = new();
 
-            public SharedGenericDispatcher(PlatformTripleDetourFactory factory, IGenericSharingRuntime runtime, SharedGenericCode code, MethodBase instantiation)
+            public SharedGenericDispatcher(PlatformTripleDetourFactory factory, IGenericSharingRuntime runtime, SharedGenericCode code,
+                RuntimeMethodHandle asyncHandle, MethodBase instantiation)
                 : base(factory, code.Method, CreateTarget(factory.triple, code, instantiation, out var cell))
             {
                 this.runtime = runtime;
                 this.code = code;
                 DynamicReferenceManager.SetValue(cell, this);
                 targetHandle = Triple.Runtime.GetMethodHandle(DstMethod);
+                if (asyncHandle != default)
+                {
+                    this.asyncHandle = asyncHandle;
+                    asyncTarget = CreateTarget(Triple, code with { Handle = asyncHandle }, instantiation, out var asyncCell);
+                    DynamicReferenceManager.SetValue(asyncCell, this);
+                    asyncTargetHandle = Triple.Runtime.GetMethodHandle(asyncTarget);
+                    Helpers.Assert(Triple.System.MemoryAllocator.TryAllocate(new(IntPtr.Size), out var slot));
+                    AsyncOrigEntrySlot = slot;
+                }
             }
 
             public void EnsureApplied()
@@ -114,11 +152,20 @@ namespace MonoMod.Core.Platforms
             {
                 MMDbgLog.Trace($"Applying dispatcher to shared generic code of {SrcMethod}");
 
-                Triple.Compile(DstMethod, targetHandle);
-                Triple.Compile(SrcMethod, code.Handle);
+                DetourCode(code.Handle, DstMethod, targetHandle, ref origEntry);
+                if (asyncTarget is not null)
+                {
+                    DetourCode(asyncHandle, asyncTarget, asyncTargetHandle, ref AsyncOrigEntry);
+                }
+            }
+
+            private void DetourCode(RuntimeMethodHandle handle, MethodBase target, RuntimeMethodHandle targetHandle, ref IntPtr orig)
+            {
+                Triple.Compile(target, targetHandle);
+                Triple.Compile(SrcMethod, handle);
                 walking = true;
-                var from = Triple.GetNativeMethodBody(SrcMethod, code.Handle);
-                var detour = Triple.CreateNativeDetour(from, targetHandle.GetFunctionPointer(), ref origEntry);
+                var from = Triple.GetNativeMethodBody(SrcMethod, handle);
+                var detour = Triple.CreateNativeDetour(from, targetHandle.GetFunctionPointer(), ref orig);
                 Detours.Add(detour.Simple);
                 if (detour.AltHandle is { } altHandle)
                 {
@@ -130,7 +177,9 @@ namespace MonoMod.Core.Platforms
                 Justification = "We don't want to bubble exceptions out of here, since we're running cooperatively with other handlers")]
             public override void OnRelatedMethodCompiled(MethodBase method, RuntimeMethodHandle handle, IntPtr codeStart, IntPtr codeRw, ulong codeSize)
             {
-                if ((!IsApplied && !walking) || Triple.GetIdentifiable(method) != SrcMethod)
+                // covariant overrides also have a return-dropping async thunk, which is reported as the same method
+                if ((!IsApplied && !walking) || Triple.GetIdentifiable(method) != SrcMethod
+                    || (handle != asyncHandle && Triple.Runtime.GetMethodAbiFlags(MethodAbiUsage.NormalEntry, method, handle).Has(MethodAbiFlags.HasAsyncContinuation)))
                 {
                     return;
                 }
@@ -147,7 +196,8 @@ namespace MonoMod.Core.Platforms
                     try
                     {
                         // origEntry stays valid, it keeps running the code it was created from
-                        Detours.Add(Triple.CreateSimpleDetour(codeStart, targetHandle.GetFunctionPointer(), detourMaxSize: (int)codeSize, fromRw: codeRw));
+                        var target = handle == asyncHandle ? asyncTargetHandle : targetHandle;
+                        Detours.Add(Triple.CreateSimpleDetour(codeStart, target.GetFunctionPointer(), detourMaxSize: (int)codeSize, fromRw: codeRw));
                     }
                     catch (Exception e)
                     {
@@ -160,13 +210,20 @@ namespace MonoMod.Core.Platforms
                 }
             }
 
-            public void SetEntry(MethodBase instantiation, MethodBase realTarget)
+            public void SetEntry(MethodBase instantiation, MethodBase realTarget, MethodBase? asyncRealTarget)
             {
                 Triple.Compile(realTarget);
                 var entry = Triple.Runtime.GetMethodHandle(realTarget).GetFunctionPointer();
+                var asyncEntry = IntPtr.Zero;
+                if (asyncRealTarget is not null)
+                {
+                    Triple.Compile(asyncRealTarget);
+                    asyncEntry = Triple.Runtime.GetMethodHandle(asyncRealTarget).GetFunctionPointer();
+                }
                 lock (entriesLock)
                 {
                     entries[instantiation] = entry;
+                    asyncEntries[instantiation] = asyncEntry;
                     UpdateTable();
                 }
             }
@@ -177,6 +234,7 @@ namespace MonoMod.Core.Platforms
                 {
                     if (entries.Remove(instantiation))
                     {
+                        asyncEntries.Remove(instantiation);
                         UpdateTable();
                     }
                 }
@@ -186,25 +244,34 @@ namespace MonoMod.Core.Platforms
             private void UpdateTable()
             {
                 var newTable = new Dictionary<IntPtr, IntPtr>(instantiations.Count);
+                var newAsyncTable = asyncTarget is null ? null : new Dictionary<IntPtr, IntPtr>(instantiations.Count);
                 foreach (var pair in instantiations)
                 {
                     newTable[pair.Key] = entries.TryGetValue(pair.Value, out var entry) ? entry : origEntry;
+                    if (newAsyncTable is not null)
+                    {
+                        newAsyncTable[pair.Key] = asyncEntries.TryGetValue(pair.Value, out entry) ? entry : AsyncOrigEntry;
+                    }
                 }
                 Volatile.Write(ref table, newTable);
+                if (newAsyncTable is not null)
+                {
+                    Volatile.Write(ref asyncTable, newAsyncTable);
+                }
             }
 
-            public IntPtr Lookup(object? self, IntPtr context)
+            public IntPtr Lookup(object? self, IntPtr context, bool async)
             {
                 var key = code.ContextIsThis ? self?.GetType().TypeHandle.Value ?? IntPtr.Zero : context;
-                return Volatile.Read(ref table).TryGetValue(key, out var entry) ? entry : Resolve(key);
+                return Volatile.Read(ref async ? ref asyncTable : ref table).TryGetValue(key, out var entry) ? entry : Resolve(key, async);
             }
 
-            private IntPtr Resolve(IntPtr key)
+            private IntPtr Resolve(IntPtr key, bool async)
             {
                 // key is zero for a null this
                 if (key == IntPtr.Zero || resolving)
                 {
-                    return origEntry;
+                    return async ? AsyncOrigEntry : origEntry;
                 }
 
                 resolving = true;
@@ -215,7 +282,7 @@ namespace MonoMod.Core.Platforms
                     {
                         instantiations[key] = instantiation;
                         UpdateTable();
-                        return table[key];
+                        return (async ? asyncTable : table)[key];
                     }
                 }
                 finally
@@ -227,7 +294,7 @@ namespace MonoMod.Core.Platforms
             private static MethodInfo CreateTarget(PlatformTriple triple, SharedGenericCode code, MethodBase instantiation, out DynamicReferenceCell dispatcher)
             {
                 // every instantiation running the code has the same ABI
-                var abi = triple.GetMethodAbi(MethodAbiUsage.RealMethodBody, instantiation);
+                var abi = triple.GetMethodAbi(MethodAbiUsage.RealMethodBody, instantiation, code.Handle);
                 var args = abi.Arguments.Span;
                 var argTypes = new Type[args.Length];
                 for (var i = 0; i < args.Length; i++)
@@ -258,7 +325,13 @@ namespace MonoMod.Core.Platforms
                     il.Emit(OpCodes.Ldnull);
                     il.Emit(OpCodes.Ldarg, abi.GenericContextArgument);
                 }
+                il.Emit(abi.AsyncContinuationArgument >= 0 ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
                 il.Emit(OpCodes.Call, module.ImportReference(LookupMethod));
+                if (abi.AsyncContinuationArgument >= 0)
+                {
+                    // only a tail call passes the continuation the callee returns on to our caller
+                    il.Emit(OpCodes.Tail);
+                }
                 il.Emit(OpCodes.Calli, site);
                 il.Emit(OpCodes.Ret);
 

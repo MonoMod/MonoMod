@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -127,6 +128,57 @@ namespace MonoMod.UnitTest
             }
         }
 
+        [SharedGenericFact]
+        public async Task HookAsyncMethodOfSharedGenericType()
+        {
+            using (new Hook(typeof(Container<string>).GetMethod(nameof(Container<string>.NameAsync))!,
+                new Func<Func<Container<string>, Task<string>>, Container<string>, Task<string>>(async (orig, self) =>
+                {
+                    await Task.Yield();
+                    return "hooked " + await orig(self).ConfigureAwait(false);
+                })))
+            {
+                Assert.Equal("hooked name String", await new Container<string>().NameAsync().ConfigureAwait(false));
+                Assert.Equal("name Object", await new Container<object>().NameAsync().ConfigureAwait(false));
+                Assert.Equal("hooked name String", new Container<string>().NameAsync().GetAwaiter().GetResult());
+            }
+
+            Assert.Equal("name String", await new Container<string>().NameAsync().ConfigureAwait(false));
+        }
+
+        [SharedGenericFact]
+        public async Task HookTaskReturningStaticMethodOfSharedGenericType()
+        {
+            using (new Hook(typeof(Container<string>).GetMethod(nameof(Container<string>.StaticName))!,
+                new Func<Func<Task<string>>, Task<string>>(async orig => "hooked " + await orig().ConfigureAwait(false))))
+            {
+                Assert.Equal("hooked name String", await Container<string>.StaticName().ConfigureAwait(false));
+                Assert.Equal("name Object", await Container<object>.StaticName().ConfigureAwait(false));
+            }
+
+            Assert.Equal("name String", await Container<string>.StaticName().ConfigureAwait(false));
+        }
+
+#if NET5_0_OR_GREATER
+        [SharedGenericFact]
+        public async Task HookCovariantOverrideOfSharedGenericType()
+        {
+            var hookCalls = 0;
+            using (new Hook(typeof(CovariantContainer<string>).GetMethod(nameof(CovariantContainer<string>.NameAsync), BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)!,
+                new Func<Func<CovariantContainer<string>, Task<string>>, CovariantContainer<string>, Task<string>>((orig, self) =>
+                {
+                    hookCalls++;
+                    return orig(self);
+                })))
+            {
+                // awaiting through the base type runs the return-dropping thunk of the override
+                await ((ContainerBase)new CovariantContainer<string>()).NameAsync().ConfigureAwait(false);
+            }
+
+            Assert.Equal(1, hookCalls);
+        }
+#endif
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void SetItem<T>(Dictionary<IntPtr, T> dictionary, T value) => dictionary[IntPtr.Zero] = value;
 
@@ -155,6 +207,33 @@ namespace MonoMod.UnitTest
 
             [MethodImpl(MethodImplOptions.NoInlining)]
             public string NoThis() => "original";
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public async Task<string> NameAsync()
+            {
+                await Task.Yield();
+                return "name " + typeof(T).Name;
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public static Task<string> StaticName() => Task.FromResult("name " + typeof(T).Name);
         }
+
+#if NET5_0_OR_GREATER
+        public class ContainerBase
+        {
+            public virtual Task NameAsync() => Task.CompletedTask;
+        }
+
+        public class CovariantContainer<T> : ContainerBase
+        {
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public override async Task<string> NameAsync()
+            {
+                await Task.Yield();
+                return "name " + typeof(T).Name;
+            }
+        }
+#endif
     }
 }

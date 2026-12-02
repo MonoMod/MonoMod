@@ -417,11 +417,6 @@ namespace MonoMod.Core.Platforms
                 // a thin thunk to the normal variant, we can stick to only detouring the ordinary variant.
                 && !srcAsyncInfo.AsyncVariantFlags.Has(RuntimeAsyncVariantFlags.IsThunk))
             {
-                if (isShared)
-                {
-                    throw new NotSupportedException("Detouring shared generic runtime-async methods is not supported");
-                }
-
                 var ordinaryDst = target;
                 var asyncDst = target;
 
@@ -438,11 +433,18 @@ namespace MonoMod.Core.Platforms
                     Helpers.Assert(triple.Runtime.TryGetRuntimeAsyncInfo(asyncDst, out tgtAsyncInfo));
                 }
 
-                detour = CreateAsyncDetour(
-                    source, srcAsyncInfo,
-                    target,
-                    ordinaryDst,
-                    asyncDst, tgtAsyncInfo);
+                if (isShared)
+                {
+                    detour = CreateSharedGenericDetour(source, sharedCode, target, srcAsyncInfo.AsyncVariant, asyncDst, tgtAsyncInfo.AsyncVariant);
+                }
+                else
+                {
+                    detour = CreateAsyncDetour(
+                        source, srcAsyncInfo,
+                        target,
+                        ordinaryDst,
+                        asyncDst, tgtAsyncInfo);
+                }
             }
             else if (isShared)
             {
@@ -849,8 +851,9 @@ namespace MonoMod.Core.Platforms
                         }
                         // See the comment above in the callback for OrdinaryManagedDetourBox.
                         // Here at least we CAN guarantee that we get the async variant correctly, (and *in practice* we also have the ordinary variant
-                        // too, but...) so if we recieve a callback for a variant that ISN'T the async variant, we assume it is the ordinary variant.
-                        else //if (handle == SrcAsyncInfo.NormalVariant)
+                        // too, but...) so if we recieve a callback for a variant that ISN'T the async variant, we assume it is the ordinary variant,
+                        // unless it takes a continuation like the return-dropping thunk of a covariant override.
+                        else if (!Triple.Runtime.GetMethodAbiFlags(MethodAbiUsage.NormalEntry, method, handle).Has(MethodAbiFlags.HasAsyncContinuation))
                         {
                             // recompiling the normal variant
                             var to = NormalRealDstHandle.GetFunctionPointer();

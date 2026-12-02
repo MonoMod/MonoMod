@@ -204,7 +204,7 @@ namespace MonoMod.Core.Platforms.Runtimes
         public virtual MethodAbiFlags GetMethodAbiFlags(MethodAbiUsage usage, MethodBase method, RuntimeMethodHandle handle = default)
         {
             // The only flag this base impl cares about is the generic context, for now
-            return MethodRequiresGenericContext(method, handle) && usage is MethodAbiUsage.RealMethodBody ? MethodAbiFlags.HasGenericContext : 0;
+            return usage is MethodAbiUsage.RealMethodBody && MethodRequiresGenericContext(method, handle) ? MethodAbiFlags.HasGenericContext : 0;
         }
 
         public virtual void EmitAbiFixupEpilog(ILProcessor il, MethodAbi abi) { }
