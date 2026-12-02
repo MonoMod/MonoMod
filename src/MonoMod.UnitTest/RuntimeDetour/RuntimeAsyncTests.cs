@@ -382,5 +382,40 @@ namespace MonoMod.UnitTest
             var method = AwaitDmd(typeof(GenericDerivedAwaitable<int>), nameof(GetGenericDerivedAwaitable), cecil: true);
             Assert.Equal(11, Run((Task<int>)method.Invoke(null, null)!));
         }
+
+#if NET5_0_OR_GREATER
+        public class CovariantBase
+        {
+            public virtual Task Run() => Task.CompletedTask;
+        }
+
+        public class CovariantOverride : CovariantBase
+        {
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public override async Task<int> Run()
+            {
+                await Task.Yield();
+                return 1;
+            }
+        }
+
+        [SkipIfNoRuntimeAsyncFact]
+        public async Task CovariantOverrideAwaitedThroughBaseIsHooked()
+        {
+            var hookCalls = 0;
+            using (new Hook(typeof(CovariantOverride).GetMethod(nameof(CovariantOverride.Run), BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)!,
+                new Func<Func<CovariantOverride, Task<int>>, CovariantOverride, Task<int>>((orig, self) =>
+                {
+                    hookCalls++;
+                    return orig(self);
+                })))
+            {
+                // awaiting through the base type runs the return-dropping thunk of the override
+                await ((CovariantBase)new CovariantOverride()).Run().ConfigureAwait(false);
+            }
+
+            Assert.Equal(1, hookCalls);
+        }
+#endif
     }
 }
