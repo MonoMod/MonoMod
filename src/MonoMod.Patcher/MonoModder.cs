@@ -18,6 +18,7 @@ using System.Globalization;
 using InterfaceImplementation = Mono.Cecil.TypeReference;
 #endif
 
+#nullable disable
 namespace MonoMod
 {
 
