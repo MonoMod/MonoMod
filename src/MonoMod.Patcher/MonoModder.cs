@@ -18,6 +18,7 @@ using System.Globalization;
 using InterfaceImplementation = Mono.Cecil.TypeReference;
 #endif
 
+#nullable disable
 namespace MonoMod
 {
 
@@ -959,14 +960,14 @@ namespace MonoMod
                     throw new RelinkTargetNotFoundException(mtp, context);
                 }
                 return Module.ImportReference(found);
-            }
+             }
 
-            if (mtp is FieldReference || mtp is MethodReference || mtp is PropertyReference || mtp is EventReference || mtp is CallSite)
+             if (mtp is FieldReference || mtp is MethodReference || mtp is PropertyReference || mtp is EventReference || mtp is CallSite)
                 // Don't relink those. It'd be useful to f.e. link to member B instead of member A.
                 // MonoModExt already handles the default "deep" relinking.
                 return Module.ImportReference(mtp);
 
-            throw new InvalidOperationException($"MonoMod default relinker can't handle metadata token providers of the type {mtp.GetType()}");
+             throw new InvalidOperationException($"MonoMod default relinker can't handle metadata token providers of the type {mtp.GetType()}");
         }
         public virtual IMetadataTokenProvider PostRelinker(IMetadataTokenProvider mtp, IGenericParameterProvider context)
         {
@@ -1137,6 +1138,10 @@ namespace MonoMod
                             forwardedType = new TypeReference(exportedType.Namespace, exportedType.Name, main, main.Assembly.Name, crawledType.IsValueType);
                         else
                             forwardedType = new TypeReference(exportedType.Namespace, exportedType.Name, main, main.Assembly.Name);
+
+                        if (exportedType.DeclaringType is { } decltype) {
+                            forwardedType.DeclaringType = FindTypeDeep(decltype.FullName);
+                        }
                     }
                     forwardedTypes.Add(fullName, forwardedType);
                 }
