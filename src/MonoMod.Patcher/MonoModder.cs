@@ -1138,6 +1138,10 @@ namespace MonoMod
                             forwardedType = new TypeReference(exportedType.Namespace, exportedType.Name, main, main.Assembly.Name, crawledType.IsValueType);
                         else
                             forwardedType = new TypeReference(exportedType.Namespace, exportedType.Name, main, main.Assembly.Name);
+
+                        if (exportedType.DeclaringType is { } decltype) {
+                            forwardedType.DeclaringType = FindTypeDeep(decltype.FullName);
+                        }
                     }
                     forwardedTypes.Add(fullName, forwardedType);
                 }
