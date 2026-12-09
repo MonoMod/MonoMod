@@ -128,17 +128,18 @@ namespace MonoMod.Utils
                         return bc.Instructions[i];
                 throw new ArgumentException($"Invalid instruction offset {off}");
             }
+            InstructionOffset MapInstrOff(InstructionOffset off) => off.IsEndOfMethod ? new InstructionOffset() : new InstructionOffset(ResolveInstrOff(off.Offset));
 
-            m.CustomDebugInformations.AddRange(bo.Method.CustomDebugInformations.Select(o =>
+            CustomDebugInformation CloneCDI(CustomDebugInformation o)
             {
                 if (o is AsyncMethodBodyDebugInformation ao)
                 {
                     var c = new AsyncMethodBodyDebugInformation();
                     if (ao.CatchHandler.Offset >= 0)
-                        c.CatchHandler = ao.CatchHandler.IsEndOfMethod ? new InstructionOffset() : new InstructionOffset(ResolveInstrOff(ao.CatchHandler.Offset));
-                    c.Yields.AddRange(ao.Yields.Select(off => off.IsEndOfMethod ? new InstructionOffset() : new InstructionOffset(ResolveInstrOff(off.Offset))));
-                    c.Resumes.AddRange(ao.Resumes.Select(off => off.IsEndOfMethod ? new InstructionOffset() : new InstructionOffset(ResolveInstrOff(off.Offset))));
-                    c.ResumeMethods.AddRange(ao.ResumeMethods);
+                        c.CatchHandler = MapInstrOff(ao.CatchHandler);
+                    c.Yields.AddRange(ao.Yields.Select(MapInstrOff));
+                    c.Resumes.AddRange(ao.Resumes.Select(MapInstrOff));
+                    c.ResumeMethods.AddRange(ao.ResumeMethods.Select(rm => rm == bo.Method ? m : rm));
                     return c;
                 }
                 else if (o is StateMachineScopeDebugInformation so)
@@ -149,8 +150,22 @@ namespace MonoMod.Utils
                 }
                 else
                     return o;
-            }));
+            }
 
+            ScopeDebugInformation CloneScope(ScopeDebugInformation s)
+            {
+                var c = new ScopeDebugInformation(bc.Instructions[0], null) { Start = MapInstrOff(s.Start), End = MapInstrOff(s.End), Import = s.Import };
+                c.Variables.AddRange(s.Variables.Select(v => new VariableDebugInformation(bc.Variables[v.Index], v.Name) { Attributes = v.Attributes }));
+                c.Constants.AddRange(s.Constants);
+                c.CustomDebugInformations.AddRange(s.CustomDebugInformations.Select(CloneCDI));
+                c.Scopes.AddRange(s.Scopes.Select(CloneScope));
+                return c;
+            }
+
+            m.CustomDebugInformations.Clear();
+            m.CustomDebugInformations.AddRange(bo.Method.CustomDebugInformations.Select(CloneCDI));
+
+            m.DebugInformation.SequencePoints.Clear();
             m.DebugInformation.SequencePoints.AddRange(bo.Method.DebugInformation.SequencePoints.Select(o =>
             {
                 var c = new SequencePoint(ResolveInstrOff(o.Offset), o.Document);
@@ -160,6 +175,11 @@ namespace MonoMod.Utils
                 c.EndColumn = o.EndColumn;
                 return c;
             }));
+
+            if (bo.Method.DebugInformation.Scope is not null && bc.Instructions.Count > 0)
+                m.DebugInformation.Scope = CloneScope(bo.Method.DebugInformation.Scope);
+            else
+                m.DebugInformation.Scope = null;
 
             foreach (var c in bc.Instructions)
             {
