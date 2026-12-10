@@ -1951,10 +1951,8 @@ namespace MonoMod
             for (var i = 0; i < method.MethodReturnType.CustomAttributes.Count; i++)
                 PatchRefsInCustomAttribute(method.MethodReturnType.CustomAttributes[i] = method.MethodReturnType.CustomAttributes[i].Relink(Relinker, method), method);
 
-            foreach (CustomDebugInformation dbgInfo in method.CustomDebugInformations)
-                if (dbgInfo is AsyncMethodBodyDebugInformation asyncDbgInfo)
-                    for (var i = 0; i < asyncDbgInfo.ResumeMethods.Count; i++)
-                        asyncDbgInfo.ResumeMethods[i] = ((MethodReference)asyncDbgInfo.ResumeMethods[i].Relink(Relinker, method)).Resolve();
+            for (var i = 0; i < method.CustomDebugInformations.Count; i++)
+                method.CustomDebugInformations[i] = method.CustomDebugInformations[i].Relink(Relinker, method);
 
             if (method.Body == null) return;
 
@@ -1964,6 +1962,9 @@ namespace MonoMod
             foreach (ExceptionHandler handler in method.Body.ExceptionHandlers)
                 if (handler.CatchType != null)
                     handler.CatchType = handler.CatchType.Relink(Relinker, method);
+
+            if (method.DebugInformation.Scope is not null)
+                PatchRefsInDebugScope(method.DebugInformation.Scope, method);
 
             MethodRewriter?.Invoke(this, method);
 
@@ -2093,6 +2094,23 @@ namespace MonoMod
 
                 MethodBodyRewriter?.Invoke(this, body, instr, instri);
             }
+        }
+
+        public virtual void PatchRefsInDebugScope(ScopeDebugInformation scope, MethodDefinition method)
+        {
+            scope.Import = scope.Import.Relink(Relinker, method);
+
+            for (var i = 0; i < scope.Constants.Count; i++)
+            {
+                var origConstant = scope.Constants[i];
+                scope.Constants[i] = new ConstantDebugInformation(origConstant.Name, origConstant.ConstantType.Relink(Relinker, method), origConstant.Value);
+            }
+
+            for (var i = 0; i < scope.CustomDebugInformations.Count; i++)
+                scope.CustomDebugInformations[i] = scope.CustomDebugInformations[i].Relink(Relinker, method);
+
+            for (var i = 0; i < scope.Scopes.Count; i++)
+                PatchRefsInDebugScope(scope.Scopes[i], method);
         }
 
         public virtual void PatchRefsInCustomAttribute(CustomAttribute attr, IGenericParameterProvider ctx)

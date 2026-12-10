@@ -385,6 +385,84 @@ namespace MonoMod.Utils
 #endif
 
         /// <summary>
+        /// Relink the given import debug information.
+        /// </summary>
+        /// <param name="import">The import debug information to relink.</param>
+        /// <param name="relinker">The relinker to use during the relinking process.</param>
+        /// <param name="context">The generic context provided to relink generic references.</param>
+        /// <returns>A relinked import debug information.</returns>
+        [return: NotNullIfNotNull("import")]
+        public static ImportDebugInformation? Relink(this ImportDebugInformation? import, Relinker relinker, IGenericParameterProvider context)
+        {
+            if (import == null)
+                return null;
+
+            Helpers.ThrowIfArgumentNull(relinker);
+            Helpers.ThrowIfArgumentNull(context);
+
+            var relink = new ImportDebugInformation() { Parent = import.Parent.Relink(relinker, context) };
+
+            foreach (var target in import.Targets)
+            {
+                AssemblyNameReference? relinkedAsmName = null;
+                if (target.AssemblyReference != null)
+                {
+                    relinkedAsmName = context.Module.AssemblyReferences.FirstOrDefault(r => r.Name == target.AssemblyReference.Name);
+                    if (relinkedAsmName == null)
+                    {
+                        relinkedAsmName = new AssemblyNameReference(target.AssemblyReference.Name, target.AssemblyReference.Version) {
+                            Culture = target.AssemblyReference.Culture,
+                            PublicKeyToken = target.AssemblyReference.PublicKeyToken,
+                            Attributes = target.AssemblyReference.Attributes,
+                            HashAlgorithm = target.AssemblyReference.HashAlgorithm,
+                        };
+                        context.Module.AssemblyReferences.Add(relinkedAsmName);
+                    }
+                }
+
+                relink.Targets.Add(new ImportTarget(target.Kind) {
+                    Namespace = target.Namespace,
+                    Type = target.Type.Relink(relinker, context),
+                    AssemblyReference = relinkedAsmName,
+                    Alias = target.Alias,
+                });
+            }
+
+            for (var i = 0; i < import.CustomDebugInformations.Count; i++)
+                relink.CustomDebugInformations.Add(import.CustomDebugInformations[i].Relink(relinker, context));
+
+            return relink;
+        }
+
+        /// <summary>
+        /// Relink the given custom debug information.
+        /// </summary>
+        /// <param name="info">The custom debug info to relink.</param>
+        /// <param name="relinker">The relinker to use during the relinking process.</param>
+        /// <param name="context">The generic context provided to relink generic references.</param>
+        /// <returns>A relinked custom debug information.</returns>
+        public static CustomDebugInformation Relink(this CustomDebugInformation info, Relinker relinker, IGenericParameterProvider context)
+        {
+            Helpers.ThrowIfArgumentNull(relinker);
+            Helpers.ThrowIfArgumentNull(context);
+
+            if (info is AsyncMethodBodyDebugInformation asyncDbgInfo)
+            {
+                var relink = new AsyncMethodBodyDebugInformation() { CatchHandler = asyncDbgInfo.CatchHandler };
+                relink.Yields.AddRange(asyncDbgInfo.Yields);
+                relink.Resumes.AddRange(asyncDbgInfo.Resumes);
+                for (var i = 0; i < asyncDbgInfo.ResumeMethods.Count; i++)
+                {
+                    var relinkedResumeMethod = ((MethodReference) asyncDbgInfo.ResumeMethods[i].Relink(relinker, context)).Resolve();
+                    relink.ResumeMethods.Add(relinkedResumeMethod ?? throw new RelinkTargetNotFoundException(asyncDbgInfo.ResumeMethods[i], context));
+                }
+                return relink;
+            }
+
+            return info;
+        }
+
+        /// <summary>
         /// Relink the given method reference.
         /// </summary>
         /// <param name="method">The reference to relink.</param>
