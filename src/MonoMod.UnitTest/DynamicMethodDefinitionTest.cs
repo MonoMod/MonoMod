@@ -535,6 +535,21 @@ namespace MonoMod.UnitTest
         }
 //#endif
 
+        [Fact]
+        public void ContainsModifierGenericFieldTest()
+        {
+            using var dmd = new DynamicMethodDefinition(typeof(DynamicMethodDefinitionTest).GetMethod(nameof(ContainsModifierGeneric), BindingFlags.Static | BindingFlags.NonPublic));
+            var field = VolatileGenericField = [];
+            Assert.Equal(dmd.Generate().Invoke(null, null), field);
+        }
+
+        static volatile List<int>? VolatileGenericField;
+#pragma warning disable CA1859
+        private static object ContainsModifierGeneric()
+        {
+            return VolatileGenericField;
+        }
+#pragma warning restore CA1859
 
     }
 }
