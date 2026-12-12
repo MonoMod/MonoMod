@@ -1,5 +1,6 @@
 ﻿using Mono.Cecil;
 using System;
+using System.Linq;
 using System.Reflection;
 
 namespace MonoMod.Utils
@@ -34,9 +35,10 @@ namespace MonoMod.Utils
 
             if (mref is GenericParameter genParamRef)
             {
-                if (minfo is not Type genParamInfo)
+                if (minfo is not Type _genParamInfo)
                     return false;
 
+                var genParamInfo = _genParamInfo.UnderlyingSystemType;
                 if (!genParamInfo.IsGenericParameter)
                 {
                     if (genParamRef.Owner is IGenericInstance genParamRefOwner)
@@ -53,12 +55,14 @@ namespace MonoMod.Utils
                 return genParamRef.Position == genParamInfo.GenericParameterPosition;
             }
 
-            if (minfo.DeclaringType != null)
+            if ((minfo switch
+            {
+                Type _mtype => _mtype.UnderlyingSystemType,
+                _ => minfo,
+            }).DeclaringType is { } declType)
             {
                 if (mrefDecl == null)
                     return false;
-
-                var declType = minfo.DeclaringType;
 
                 if (minfo is Type)
                 {
@@ -84,6 +88,49 @@ namespace MonoMod.Utils
             {
                 if (minfo is not Type typeInfo)
                     return false;
+
+                if (ModifierHelper.Supported)
+                {
+                    var reflModreq = ModifierHelper.GetRequiredCustomModifiers(typeInfo).ToList();
+                    var reflModopt = ModifierHelper.GetOptionalCustomModifiers(typeInfo).ToList();
+
+                    while (reflModopt.Count > 0 || reflModreq.Count > 0 || typeRef is OptionalModifierType or RequiredModifierType)
+                    {
+                        var (cont, modifier, elem, list) = typeRef switch
+                        {
+                            OptionalModifierType modopt => (true, modopt.ModifierType, modopt.ElementType, reflModopt),
+                            RequiredModifierType modreq => (true, modreq.ModifierType, modreq.ElementType, reflModreq),
+                            _ => default!,
+                        };
+                        if (!cont)
+                        {
+                            return false;
+                        }
+                        if (list.FindLastIndex(modifier.Is) is >= 0 and var at)
+                        {
+                            list.RemoveAt(at);
+                        }
+                        else
+                        {
+                            return false;
+                        }
+                        mref = typeRef = elem;
+                    }
+                }
+                else
+                {
+                    while (typeRef switch
+                    {
+                        OptionalModifierType modopt => modopt.ElementType,
+                        RequiredModifierType modreq => modreq.ElementType,
+                        _ => null,
+                    } is { } r)
+                    {
+                        mref = typeRef = r;
+                    }
+                }
+                // get modified type underlying type
+                minfo = typeInfo = typeInfo.UnderlyingSystemType;
 
                 if (typeInfo.IsGenericParameter)
                     return false;
@@ -236,14 +283,18 @@ namespace MonoMod.Utils
                     return paramTypeRef;
                 }
 
-                if (!methodRef.ReturnType.Relink(resolver, null).Is(((methodInfo as System.Reflection.MethodInfo)?.ReturnType ?? typeof(void))) &&
-                    !methodRef.ReturnType.Is(((methodInfo as System.Reflection.MethodInfo)?.ReturnType ?? typeof(void))))
+                var retType = (methodInfo as System.Reflection.MethodInfo)?.ReturnParameter.TryGetModifiedType() ?? typeof(void);
+                if (!methodRef.ReturnType.Relink(resolver, null).Is(retType) &&
+                    !methodRef.ReturnType.Is(retType))
                     return false;
 
                 for (var i = 0; i < paramRefs.Count; i++)
-                    if (!paramRefs[i].ParameterType.Relink(resolver, null).Is(paramInfos[i].ParameterType) &&
-                        !paramRefs[i].ParameterType.Is(paramInfos[i].ParameterType))
+                {
+                    var paramType = paramInfos[i].TryGetModifiedType();
+                    if (!paramRefs[i].ParameterType.Relink(resolver, null).Is(paramType) &&
+                        !paramRefs[i].ParameterType.Is(paramType))
                         return false;
+                }
 
                 return true;
 
@@ -267,7 +318,7 @@ namespace MonoMod.Utils
                     fieldInfo = fieldInfo.Module.ResolveField(fieldInfo.MetadataToken)!;
                 }
 
-                return fieldRef.FieldType.Is(fieldInfo.FieldType);
+                return fieldRef.FieldType.Is(fieldInfo.TryGetModifiedType());
             }
             else if (minfo is FieldInfo)
                 return false;
