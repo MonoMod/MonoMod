@@ -119,14 +119,9 @@ namespace MonoMod.Utils
                 }
                 else
                 {
-                    while (typeRef switch
+                    while (typeRef is IModifierType modified)
                     {
-                        OptionalModifierType modopt => modopt.ElementType,
-                        RequiredModifierType modreq => modreq.ElementType,
-                        _ => null,
-                    } is { } r)
-                    {
-                        mref = typeRef = r;
+                        mref = typeRef = modified.ElementType;
                     }
                 }
                 // get modified type underlying type
