@@ -295,5 +295,78 @@ namespace MonoMod.Utils
             return method;
         }
 
+#if NET8_0_OR_GREATER
+        internal static class ModifierHelper
+        {
+            public static bool Supported => true;
+            public static Type GetModifiedType(FieldInfo field) => field.GetModifiedFieldType();
+
+            public static Type GetModifiedType(ParameterInfo parameter) => parameter.GetModifiedParameterType();
+
+            public static Type[] GetRequiredCustomModifiers(Type t) => t.GetRequiredCustomModifiers();
+
+            public static Type[] GetOptionalCustomModifiers(Type t) => t.GetOptionalCustomModifiers();
+        }
+#else
+        internal static class ModifierHelper
+        {
+#nullable disable
+            private static readonly Func<FieldInfo, Type> GetField = typeof(FieldInfo).GetMethod("GetModifiedFieldType").TryCreateDelegate<Func<FieldInfo, Type>>();
+            private static readonly Func<ParameterInfo, Type> GetParameter = typeof(ParameterInfo).GetMethod("GetModifiedParameterType").TryCreateDelegate<Func<ParameterInfo, Type>>();
+            private static readonly Func<Type, Type[]> GetModreq = typeof(Type).GetMethod("GetRequiredCustomModifiers").TryCreateDelegate<Func<Type, Type[]>>();
+            private static readonly Func<Type, Type[]> GetModopt = typeof(Type).GetMethod("GetOptionalCustomModifiers").TryCreateDelegate<Func<Type, Type[]>>();
+#nullable restore
+
+            public static Type GetModifiedType(FieldInfo field) => GetField(field);
+            public static Type GetModifiedType(ParameterInfo parameter) => GetParameter(parameter);
+            public static Type[] GetRequiredCustomModifiers(Type t) => GetModreq(t);
+            public static Type[] GetOptionalCustomModifiers(Type t) => GetModopt(t);
+
+            public static readonly bool Supported = GetField is not null && GetParameter is not null && GetModopt is not null && GetModreq is not null;
+
+        }
+#endif
+        public static bool ModifierTypeSupported => ModifierHelper.Supported;
+
+        public static Type TryGetModifiedType(this FieldInfo field)
+        {
+            Helpers.ThrowIfArgumentNull(field);
+            // for some reason, const field throws NotSupportedException for GetModifiedFieldType
+            if (!field.IsLiteral && ModifierHelper.Supported)
+            {
+                return ModifierHelper.GetModifiedType(field);
+            }
+            return field.FieldType;
+        }
+
+        public static Type TryGetModifiedType(this ParameterInfo parameter)
+        {
+            Helpers.ThrowIfArgumentNull(parameter);
+            if (ModifierHelper.Supported)
+            {
+                return ModifierHelper.GetModifiedType(parameter);
+            }
+            return parameter.ParameterType;
+        }
+
+        public static Type[] TryGetRequiredModifier(this Type type)
+        {
+            Helpers.ThrowIfArgumentNull(type);
+            if (ModifierHelper.Supported)
+            {
+                return ModifierHelper.GetRequiredCustomModifiers(type);
+            }
+            return ArrayEx.Empty<Type>();
+        }
+
+        public static Type[] TryGetOptionalModifier(this Type type)
+        {
+            Helpers.ThrowIfArgumentNull(type);
+            if (ModifierHelper.Supported)
+            {
+                return ModifierHelper.GetOptionalCustomModifiers(type);
+            }
+            return ArrayEx.Empty<Type>();
+        }
     }
 }
