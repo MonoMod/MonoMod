@@ -186,7 +186,7 @@ namespace MonoMod.Core.Platforms.Runtimes
             }
 
             // TODO: implement generic sharing checks in terms of the MethodDesc stuff
-            if (MethodRequiresGenericContext(method, handle) && usage is MethodAbiUsage.RealMethodBody)
+            if (usage is MethodAbiUsage.RealMethodBody && MethodRequiresGenericContext(method, handle))
             {
                 result |= MethodAbiFlags.HasGenericContext;
             }
