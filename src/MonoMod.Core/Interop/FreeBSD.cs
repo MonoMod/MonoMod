@@ -29,7 +29,7 @@ namespace MonoMod.Core.Interop
         [DllImport(Unix.LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ftruncate")]
         public static extern int FTruncate(int fd, long length);
 
-        [DllImport(Unix.LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "fdlopen")]
+        [DllImport("libdl", CallingConvention = CallingConvention.Cdecl, EntryPoint = "fdlopen")]
         public static extern void* Fdlopen(int fd, DlopenFlags mode);
 
         public enum DlopenFlags : int
