@@ -292,7 +292,7 @@ namespace MonoMod.Core.Platforms.Systems
             {
                 // FreeBSD has SHM_ANON which lets us create a shared memory object a la Linux's memfd
                 MMDbgLog.Trace($"Trying shm_open(SHM_ANON) to drop {fileName}");
-                var fd = Unix.ShmOpen(FreeBSD.ShmAnon, Unix.OpenFlags.Create | Unix.OpenFlags.ReadWrite, 0x180);
+                var fd = Unix.ShmOpen(FreeBSD.ShmAnon, Unix.OpenFlags.ReadWrite, 0x180);
                 if (fd != -1)
                 {
                     // we succeeded
@@ -310,10 +310,10 @@ namespace MonoMod.Core.Platforms.Systems
                 var result = FreeBSD.Fdlopen((int)fd, FreeBSD.DlopenFlags.RTLD_NOW | FreeBSD.DlopenFlags.RTLD_LOCAL);
                 if (result == null)
                 {
-                    var errno = Unix.Errno;
-                    var ex = new Win32Exception(errno);
-                    MMDbgLog.Error($"fdlopen({fd}) failed with errno={errno}: {ex}");
-                    throw ex;
+                    var pMessage = Unix.Dlerror();
+                    var message = Marshal.PtrToStringAnsi((IntPtr)pMessage);
+                    MMDbgLog.Error($"fdlopen({fd}) failed with '{message}'");
+                    throw new Win32Exception(message);
                 }
 
                 return (nint)result;

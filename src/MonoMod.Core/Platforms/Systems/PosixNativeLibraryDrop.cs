@@ -122,6 +122,8 @@ internal abstract class PosixNativeLibraryDrop
             throw;
         }
 
+        MMDbgLog.Trace($"Dropped library at {filePath}");
+
         return fd;
     }
 
@@ -172,7 +174,7 @@ internal abstract class PosixNativeLibraryDrop
     public nint DropLibrary(Stream sourceStream, string fileName)
     {
         var fd = CreateTempFd(fileName, out var filePath);
-        MMDbgLog.Spam($"Opened fd {fd:X}@{filePath} to drop {fileName}");
+        MMDbgLog.Trace($"Opened fd {fd:X}@{filePath} to drop {fileName}");
 
         try
         {
@@ -183,13 +185,13 @@ internal abstract class PosixNativeLibraryDrop
             // lock it
             var oldFd = fd;
             fd = LockFileContent(fd);
-            MMDbgLog.Spam($"Handle {oldFd:X} reopened as {fd:X}");
+            MMDbgLog.Trace($"Handle {oldFd:X} reopened as {fd:X}");
 
             // load it
             var lib = OpenLibrary(fd, filePath);
             try
             {
-                MMDbgLog.Spam($"Opened {fd:X}@{filePath} as library 0x{lib:X}");
+                MMDbgLog.Trace($"Opened {fd:X}@{filePath} as library 0x{lib:X}");
 
                 // then delete it
                 if (filePath is not null)

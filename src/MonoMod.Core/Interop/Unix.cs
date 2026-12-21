@@ -46,6 +46,9 @@ namespace MonoMod.Core.Interop
         [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "open")]
         public static extern unsafe int Open(byte* name, OpenFlags oflag);
 
+        [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "dlerror")]
+        public static extern unsafe byte* Dlerror();
+
         [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "shm_open")]
         public static extern unsafe int ShmOpen(byte* name, OpenFlags oflag, uint mode);
 
