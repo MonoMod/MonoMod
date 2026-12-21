@@ -7,6 +7,7 @@ internal sealed record OS : Enableable
     public required string Name { get; init; }
     public required string Runner { get; init; }
     public bool NeedsSystemMonoInstall { get; init; }
+    public string? FreeBsdVersion { get; init; }
 
     [JsonIgnore]
     public bool UseContainer { get; init; }
@@ -119,6 +120,19 @@ internal sealed record OS : Enableable
 
             Arch = [
                 new() { RidName = "arm64", UnityName = null, IsRunnerArch = true },
+            ]
+        },
+        new()
+        {
+            Name = "FreeBSD",
+            Runner = "ubuntu-latest",
+            FreeBsdVersion = "15.1",
+            RidName = "freebsd",
+            DllPrefix = "lib",
+            DllSuffix = ".so",
+
+            Arch = [
+                new() { RidName = "x64", UnityName = null, IsRunnerArch = true },
             ]
         },
         new()

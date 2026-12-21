@@ -122,7 +122,7 @@ internal sealed record Dotnet : Enableable
             MonoPackageSource = Constants.NuGetSource.NugetOrg,
             MonoPackageVersion = "10.0.0",
 
-            RIDs = ["win-x86", "win-x64", "win-arm64", "linux-x64", "linux-arm", "linux-arm64", "linux-musl-x64", "linux-musl-arm", "linux-musl-arm64", "osx-x64", "osx-arm64"]
+            RIDs = ["win-x86", "win-x64", "win-arm64", "linux-x64", "linux-arm", "linux-arm64", "linux-musl-x64", "linux-musl-arm", "linux-musl-arm64", "osx-x64", "osx-arm64", "freebsd-x64"]
         },
         new()
         {
