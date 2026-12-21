@@ -34,6 +34,13 @@ namespace MonoMod.Core.Platforms.Systems
                     {
                         wrote = Unix.Write((int)fd, (IntPtr)(pBuf + offs), read - offs);
                     }
+                    if (wrote == -1)
+                    {
+                        var errno = Unix.Errno;
+                        var ex = new Win32Exception(errno);
+                        MMDbgLog.Error($"write({fd}) failed with errno={errno}: {ex}");
+                        throw ex;
+                    }
                     offs += (int)wrote;
                 }
             }
