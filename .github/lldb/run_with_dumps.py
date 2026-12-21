@@ -84,8 +84,11 @@ def run(debugger):
     timer.daemon = True
     timer.start()
     is_darwin = sys.platform == "darwin"
+    is_freebsd = sys.platform.startswith("freebsd")
     if is_darwin:
         flavor, style, ext = "mach-o", lldb.eSaveCoreFull, "dmp"
+    elif is_freebsd:
+        flavor, style, ext = "elf", lldb.eSaveCoreFull, "core"
     else:
         flavor, style, ext = "minidump", lldb.eSaveCoreFull, "dmp"
 
@@ -116,7 +119,7 @@ def run(debugger):
             cmd(f'settings set {setting} "thread #${{thread.index}}: tid = ${{thread.id%tid}}{{, name = \'${{thread.name}}\'}}'
                 '{, stop reason = ${thread.stop-reason}}\\n"')
     cmd(f"process handle -s false -p true -n false {PASS_SIGNALS}")
-    if not is_darwin:
+    if not is_darwin and not is_freebsd:
         cmd("process handle -s false -p true -n false SIGPWR")
     cmd(f"process handle -s true -p true -n true {' '.join(FATAL_SIGNALS)}")
 
@@ -153,8 +156,9 @@ def run(debugger):
     def save_core(tag):
         path = os.path.join(dumps_path, f"{tag}_{pid}.{ext}")
         log(f"saving {flavor} core to {path}")
-        err = process.SaveCore(path, flavor, style)
-        if err.Fail():
+        # Let FreeBSD's native process plugin save the ELF core via ptrace.
+        err = process.SaveCore(path) if is_freebsd else process.SaveCore(path, flavor, style)
+        if err.Fail() and not is_freebsd:
             log(f"save-core failed: {err.GetCString()}; retrying with stack-only style")
             # a failed attempt can leave a partial file behind, which the retry would write over without truncating
             if os.path.exists(path):

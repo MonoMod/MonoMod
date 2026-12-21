@@ -121,3 +121,15 @@ jobs:
         retention-days: 1
         path: |
           artifacts/bin/MonoMod.UnitTest/*/**/*
+
+    - name: Upload LLDB test assets
+      uses: actions/upload-artifact@v6
+      if: ${{ inputs.upload-tests }}
+      with:
+        name: lldb-test-assets
+        retention-days: 1
+        if-no-files-found: error
+        path: |
+          .github/lldb/run_with_dumps.py
+          artifacts/pkg/xunit.runner.console/*/tools/netcoreapp2.0/*
+        include-hidden-files: true

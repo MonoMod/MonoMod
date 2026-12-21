@@ -45,10 +45,7 @@ jobs:
     container: ${{ matrix.container }}
     defaults:
       run:
-        shell: >-
-          ${{ matrix.os.freeBsdVersion &&
-            'cpa.sh {0} --sync-files none --environment-variables TFM TEST_ARCH LOG_FILE_NAME DOTNET_ReadyToRun DOTNET_TC_QuicJitForLoops DOTNET_TieredPGO MONOMOD_LogInMemory'
-            || 'bash' }}
+        shell: ${{ matrix.os.freeBsdVersion && 'cpa.sh {0} --sync-files none' || 'pwsh' }}
     env:
       LOG_FILE_NAME: testresults.${{ matrix.os.freeBsdVersion && format('freebsd-{0}', matrix.os.freeBsdVersion) || matrix.os.runner }}.${{ matrix.dotnet.id != '' && matrix.dotnet.id || matrix.dotnet.sdk }}.${{ matrix.arch }}
 
@@ -95,7 +92,6 @@ jobs:
 
     - name: Install ProcDump
       if: ${{ runner.os == 'Windows' }}
-      shell: pwsh
       run: choco install procdump -y
 
     - name: Checkout
@@ -134,13 +130,18 @@ jobs:
 
     - name: Restore packages
       if: ${{ matrix.dotnet.needsRestore }}
-      shell: pwsh
       run: dotnet restore -noAutoRsp
 
     - name: Download test assets
       uses: actions/download-artifact@v7
       with:
         name: test-assets
+
+    - name: Download LLDB test assets
+      if: ${{ matrix.os.freeBsdVersion }}
+      uses: actions/download-artifact@v7
+      with:
+        name: lldb-test-assets
         
     - name: Install test target runtime
       if: ${{ matrix.dotnet.sdk != '' && ! matrix.os.freeBsdVersion }}
@@ -161,7 +162,7 @@ jobs:
         sync_files: 'false'
         environment_variables: DOTNET_NOLOGO DOTNET_TELEMETRY_OPTOUT
 
-    - name: Install .NET on FreeBSD
+    - name: Install .NET and LLDB on FreeBSD
       if: ${{ matrix.os.freeBsdVersion }}
       shell: cpa.sh {0} --sync-files none
       run: |
@@ -169,9 +170,9 @@ jobs:
         sudo mkdir -p /usr/local/etc/pkg/repos
         printf '%s\n' 'FreeBSD-ports: { url: "pkg+https://pkg.FreeBSD.org/${ABI}/latest" }' \
           | sudo tee /usr/local/etc/pkg/repos/FreeBSD.conf >/dev/null
-        sudo pkg install -y -r FreeBSD-ports dotnet
+        sudo pkg install -y -r FreeBSD-ports dotnet llvm21 python3
 
-    - name: Prepare FreeBSD crash dumps
+    - name: Prepare FreeBSD core dumps
       if: ${{ matrix.os.freeBsdVersion }}
       shell: cpa.sh {0} --sync-files runner-to-vm
       run: |
@@ -181,7 +182,6 @@ jobs:
     - name: Setup Mono
       if: ${{ matrix.dotnet.isMono }}
       id: setup_mono
-      shell: pwsh
       env:
         INPUT_JOB: ${{ toJSON(matrix) }}
       run: |
@@ -192,13 +192,11 @@ jobs:
       
     - name: Fix runtimeconfig.json probing paths
       if: ${{ matrix.dotnet.needsRestore }}
-      shell: pwsh
       run: |
         ConvertTo-Json @{runtimeOptions=@{additionalProbingPaths=@($env:NUGET_PACKAGES)}} > release_${{ matrix.dotnet.tfm }}/MonoMod.UnitTest.runtimeconfig.dev.json
 
     - name: Run tests
       if: ${{ ! matrix.dotnet.isMono && ! matrix.dotnet.pgo && ! matrix.os.freeBsdVersion }}
-      shell: pwsh
       # Note: these jobs don't check out the repo, so this can't live in a script under .github/
       run: |
         $testArgs = @(
@@ -220,23 +218,37 @@ jobs:
         exit $LastExitCode;
 
     - name: Run tests (PGO)
-      if: ${{ matrix.dotnet.pgo }}
+      if: ${{ matrix.dotnet.pgo && ! matrix.os.freeBsdVersion }}
       env:
-        TFM: ${{ matrix.dotnet.tfm }}
-        TEST_ARCH: ${{ matrix.arch }}
         DOTNET_ReadyToRun: ${{ !matrix.usePgo && 1 || 0 }}
         DOTNET_TC_QuicJitForLoops: ${{ matrix.usePgo && 1 || 0 }}
         DOTNET_TieredPGO: ${{ matrix.usePgo && 1 || 0 }}
       run: |
-        set -- --logger "trx;LogFileName=${LOG_FILE_NAME}.trx" "release_${TFM}/MonoMod.UnitTest.dll"
-        if [ "$(uname -s)" = FreeBSD ]; then
-          ulimit -c unlimited
-          exec timeout 20m dotnet test --results-directory TestResults "$@"
-        else
-          exec dotnet test \
-            --blame-crash-dump-type full --blame-hang-timeout 20m --blame-hang-dump-type full \
-            -f "$TFM" -a "$TEST_ARCH" "$@"
-        fi
+        dotnet test `
+          --blame-crash-dump-type full --blame-hang-timeout 20m --blame-hang-dump-type full `
+          -f ${{ matrix.dotnet.tfm }} -a ${{ matrix.arch }} `
+          -l:"trx;LogFileName=$($env:LOG_FILE_NAME).trx" release_${{ matrix.dotnet.tfm }}/MonoMod.UnitTest.dll
+
+    - name: Run tests (FreeBSD)
+      if: ${{ matrix.os.freeBsdVersion }}
+      shell: cpa.sh {0} --sync-files none --environment-variables TFM XunitVersion LOG_FILE_NAME DOTNET_ReadyToRun DOTNET_TC_QuicJitForLoops DOTNET_TieredPGO MONOMOD_LogInMemory
+      env:
+        TFM: ${{ matrix.dotnet.tfm }}
+        DOTNET_ReadyToRun: ${{ !matrix.usePgo && 1 || 0 }}
+        DOTNET_TC_QuicJitForLoops: ${{ matrix.usePgo && 1 || 0 }}
+        DOTNET_TieredPGO: ${{ matrix.usePgo && 1 || 0 }}
+      run: |
+        ulimit -c unlimited
+        export DUMPS_PATH="$PWD/artifacts/dumps"
+        export RWD_TIMEOUT_SECONDS=1200
+        # Launch xUnit directly so LLDB debugs the process running the tests, not the VSTest driver.
+        RWD_COMMAND=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \
+          "$(command -v dotnet)" --roll-forward Major \
+          "artifacts/pkg/xunit.runner.console/${XunitVersion}/tools/netcoreapp2.0/xunit.console.dll" \
+          "release_${TFM}/MonoMod.UnitTest.dll" -junit "${LOG_FILE_NAME}.xml")
+        export RWD_COMMAND
+        lldb21 --version
+        exec lldb21 -x -b -o "command script import .github/lldb/run_with_dumps.py"
 
     # Sync separately so a test failure doesn't prevent copying the results back.
     - name: Collect FreeBSD test results and dumps
@@ -246,7 +258,6 @@ jobs:
           
     - name: Run tests (Mono)
       if: ${{ matrix.dotnet.isMono }}
-      shell: pwsh
       env:
         TFM: ${{ matrix.dotnet.tfm }}
         RUNNER_TFM: ${{ steps.setup_mono.outputs.runner_tfm }}
