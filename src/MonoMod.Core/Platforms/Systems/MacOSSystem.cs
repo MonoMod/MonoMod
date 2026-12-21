@@ -585,6 +585,10 @@ namespace MonoMod.Core.Platforms.Systems
                             MMDbgLog.Error($"write({fd}) failed with errno={errno}: {ex}");
                             throw ex;
                         }
+                        if (wrote == 0)
+                        {
+                            throw new Win32Exception("zero-length write!");
+                        }
                         offs += (int)wrote;
                     }
                 }
