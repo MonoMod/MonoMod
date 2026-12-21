@@ -100,6 +100,14 @@ jobs:
       with:
         lfs: true
         submodules: recursive
+
+    - name: Checkout LLDB scripts
+      if: ${{ matrix.os.freeBsdVersion }}
+      uses: actions/checkout@v6
+      with:
+        sparse-checkout: /.github/lldb/
+        sparse-checkout-cone-mode: false
+        persist-credentials: false
         
     # Note: All of the SDKs we install have to be for the target architecture. Otherwise, we get issues when the default != the target.
     - name: Install global SDK
@@ -137,11 +145,6 @@ jobs:
       with:
         name: test-assets
 
-    - name: Download LLDB test assets
-      if: ${{ matrix.os.freeBsdVersion }}
-      uses: actions/download-artifact@v7
-      with:
-        name: lldb-test-assets
         
     - name: Install test target runtime
       if: ${{ matrix.dotnet.sdk != '' && ! matrix.os.freeBsdVersion }}
@@ -231,7 +234,7 @@ jobs:
 
     - name: Run tests (FreeBSD)
       if: ${{ matrix.os.freeBsdVersion }}
-      shell: cpa.sh {0} --sync-files none --environment-variables TFM XunitVersion LOG_FILE_NAME DOTNET_ReadyToRun DOTNET_TC_QuicJitForLoops DOTNET_TieredPGO MONOMOD_LogInMemory
+      shell: cpa.sh {0} --sync-files none --environment-variables TFM LOG_FILE_NAME DOTNET_ReadyToRun DOTNET_TC_QuicJitForLoops DOTNET_TieredPGO MONOMOD_LogInMemory
       env:
         TFM: ${{ matrix.dotnet.tfm }}
         DOTNET_ReadyToRun: ${{ !matrix.usePgo && 1 || 0 }}
@@ -240,15 +243,13 @@ jobs:
       run: |
         ulimit -c unlimited
         export DUMPS_PATH="$PWD/artifacts/dumps"
-        export RWD_TIMEOUT_SECONDS=1200
-        # Launch xUnit directly so LLDB debugs the process running the tests, not the VSTest driver.
-        RWD_COMMAND=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \
-          "$(command -v dotnet)" --roll-forward Major \
-          "artifacts/pkg/xunit.runner.console/${XunitVersion}/tools/netcoreapp2.0/xunit.console.dll" \
-          "release_${TFM}/MonoMod.UnitTest.dll" -junit "${LOG_FILE_NAME}.xml")
-        export RWD_COMMAND
+        export RWD_TIMEOUT_SECONDS=1200 RWD_LLDB=lldb21
+        export RWD_LOG_PREFIX="$PWD/diaglog.lldb"
         lldb21 --version
-        exec lldb21 -x -b -o "command script import .github/lldb/run_with_dumps.py"
+        # Debug the test host, not the VSTest driver that launches it.
+        exec dotnet test "release_${TFM}/MonoMod.UnitTest.dll" \
+          --results-directory TestResults --logger "trx;LogFileName=${LOG_FILE_NAME}.trx" \
+          -- "RunConfiguration.DotNetHostPath=$PWD/.github/lldb/run-testhost.sh"
 
     # Sync separately so a test failure doesn't prevent copying the results back.
     - name: Collect FreeBSD test results and dumps
