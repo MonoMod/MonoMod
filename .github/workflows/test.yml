@@ -165,30 +165,29 @@ jobs:
         sync_files: 'false'
         environment_variables: DOTNET_NOLOGO DOTNET_TELEMETRY_OPTOUT
 
-    - name: Install native dependencies on FreeBSD
+    - name: Install LLDB
       if: ${{ matrix.os.freeBsdVersion }}
       shell: cpa.sh {0} --sync-files none
       run: |
-        # The SDK archive links against the libraries from the latest ports repository.
+        # The quarterly ports repository lags behind .NET servicing releases.
         sudo mkdir -p /usr/local/etc/pkg/repos
         printf '%s\n' 'FreeBSD-ports: { url: "pkg+https://pkg.FreeBSD.org/${ABI}/latest" }' \
           | sudo tee /usr/local/etc/pkg/repos/FreeBSD.conf >/dev/null
-        sudo pkg install -y -r FreeBSD-ports brotli icu krb5 libinotify libunwind-devel llvm21 python3 terminfo-db
+        sudo pkg install -y -r FreeBSD-ports llvm21 python3
 
-    - name: Install pinned .NET SDK on FreeBSD
+    - name: Install .NET
       if: ${{ matrix.os.freeBsdVersion }}
-      shell: cpa.sh {0} --sync-files none --environment-variables SDK_URL SDK_SHA256
+      shell: cpa.sh {0} --sync-files none --environment-variables DOTNET_PKG DOTNET_VERSION
       env:
-        SDK_URL: ${{ matrix.dotnet.freeBsdSdkUrl }}
-        SDK_SHA256: ${{ matrix.dotnet.freeBsdSdkSha256 }}
+        DOTNET_PKG: ${{ matrix.dotnet.freeBsdPackage }}
+        DOTNET_VERSION: ${{ matrix.dotnet.sdk }}
       run: |
-        archive=$(mktemp)
-        trap 'rm -f "$archive"' EXIT
-        curl --fail --location --retry 3 --output "$archive" "${SDK_URL:?Missing FreeBSD SDK URL}"
-        sha256 -c "${SDK_SHA256:?Missing FreeBSD SDK SHA-256}" "$archive"
-        sudo mkdir -p /usr/local/share/dotnet
-        sudo tar -xzf "$archive" -C /usr/local/share/dotnet
-        sudo ln -s /usr/local/share/dotnet/dotnet /usr/local/bin/dotnet
+        sudo pkg install -y -r FreeBSD-ports "${DOTNET_PKG:?}"
+        # Ports moves the unversioned package to each new major release, so fail rather than test the wrong runtime.
+        if ! dotnet --list-runtimes | grep -q "^Microsoft\.NETCore\.App ${DOTNET_VERSION:?}\."; then
+          echo "Package $DOTNET_PKG does not provide .NET $DOTNET_VERSION" >&2
+          exit 1
+        fi
 
     - name: Prepare FreeBSD core dumps
       if: ${{ matrix.os.freeBsdVersion }}

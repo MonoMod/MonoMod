@@ -30,7 +30,7 @@ async Task EmitJobsForOsArch(OS os, Arch arch, Emulator? emu)
 
     foreach (var runtime in Dotnet.Versions)
     {
-        var dotnet = os.FreeBsdVersion is not null ? runtime : runtime with { FreeBsdSdkUrl = null, FreeBsdSdkSha256 = null };
+        var dotnet = os.FreeBsdVersion is not null ? runtime : runtime with { FreeBsdPackage = null };
         if (!dotnet.Enabled) continue;
 
         // skip frameworks if the OS doesn't support framework
