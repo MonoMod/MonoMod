@@ -9,10 +9,6 @@ on:
       title:
         type: string
   
-defaults:
-  run:
-    shell: pwsh
-
 env:
   DOTNET_TELEMETRY_OPTOUT: true
   DOTNET_NOLOGO: true
@@ -47,6 +43,12 @@ jobs:
     name: ${{ matrix.title }}
     runs-on: ${{ matrix.os.runner }}
     container: ${{ matrix.container }}
+    defaults:
+      run:
+        shell: >-
+          ${{ matrix.os.freeBsdVersion &&
+            'cpa.sh {0} --sync-files none --environment-variables TFM TEST_ARCH LOG_FILE_NAME DOTNET_ReadyToRun DOTNET_TC_QuicJitForLoops DOTNET_TieredPGO MONOMOD_LogInMemory'
+            || 'bash' }}
     env:
       LOG_FILE_NAME: testresults.${{ matrix.os.freeBsdVersion && format('freebsd-{0}', matrix.os.freeBsdVersion) || matrix.os.runner }}.${{ matrix.dotnet.id != '' && matrix.dotnet.id || matrix.dotnet.sdk }}.${{ matrix.arch }}
 
@@ -93,6 +95,7 @@ jobs:
 
     - name: Install ProcDump
       if: ${{ runner.os == 'Windows' }}
+      shell: pwsh
       run: choco install procdump -y
 
     - name: Checkout
@@ -131,6 +134,7 @@ jobs:
 
     - name: Restore packages
       if: ${{ matrix.dotnet.needsRestore }}
+      shell: pwsh
       run: dotnet restore -noAutoRsp
 
     - name: Download test assets
@@ -146,25 +150,55 @@ jobs:
         architecture: ${{ matrix.arch }}
         runtime: dotnet
 
+    - name: Start FreeBSD VM
+      if: ${{ matrix.os.freeBsdVersion }}
+      id: freebsd
+      uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360 # v1.8.0
+      with:
+        operating_system: freebsd
+        version: ${{ matrix.os.freeBsdVersion }}
+        shell: sh
+        sync_files: 'false'
+        environment_variables: DOTNET_NOLOGO DOTNET_TELEMETRY_OPTOUT
+
+    - name: Install .NET on FreeBSD
+      if: ${{ matrix.os.freeBsdVersion }}
+      shell: cpa.sh {0} --sync-files none
+      run: |
+        # The quarterly ports repository can lag behind the .NET version in the matrix.
+        sudo mkdir -p /usr/local/etc/pkg/repos
+        printf '%s\n' 'FreeBSD-ports: { url: "pkg+https://pkg.FreeBSD.org/${ABI}/latest" }' \
+          | sudo tee /usr/local/etc/pkg/repos/FreeBSD.conf >/dev/null
+        sudo pkg install -y -r FreeBSD-ports dotnet
+
+    - name: Prepare FreeBSD crash dumps
+      if: ${{ matrix.os.freeBsdVersion }}
+      shell: cpa.sh {0} --sync-files runner-to-vm
+      run: |
+        mkdir -p artifacts/dumps
+        sudo sysctl "kern.corefile=$PWD/artifacts/dumps/%N.%P.core"
+
     - name: Setup Mono
       if: ${{ matrix.dotnet.isMono }}
       id: setup_mono
+      shell: pwsh
       env:
         INPUT_JOB: ${{ toJSON(matrix) }}
       run: |
         dotnet run --project ./build/setup-mono/setup-mono.csproj -- $env:INPUT_JOB $env:GITHUB_OUTPUT $env:GITHUB_ENV ${{ runner.os }}
 
     - name: Print SDK info
-      if: ${{ ! matrix.os.freeBsdVersion }}
       run: dotnet --info
       
     - name: Fix runtimeconfig.json probing paths
       if: ${{ matrix.dotnet.needsRestore }}
+      shell: pwsh
       run: |
         ConvertTo-Json @{runtimeOptions=@{additionalProbingPaths=@($env:NUGET_PACKAGES)}} > release_${{ matrix.dotnet.tfm }}/MonoMod.UnitTest.runtimeconfig.dev.json
 
     - name: Run tests
       if: ${{ ! matrix.dotnet.isMono && ! matrix.dotnet.pgo && ! matrix.os.freeBsdVersion }}
+      shell: pwsh
       # Note: these jobs don't check out the repo, so this can't live in a script under .github/
       run: |
         $testArgs = @(
@@ -186,51 +220,25 @@ jobs:
         exit $LastExitCode;
 
     - name: Run tests (PGO)
-      if: ${{ matrix.dotnet.pgo && ! matrix.os.freeBsdVersion }}
-      env:
-        DOTNET_ReadyToRun: ${{ !matrix.usePgo && 1 || 0 }}
-        DOTNET_TC_QuicJitForLoops: ${{ matrix.usePgo && 1 || 0 }}
-        DOTNET_TieredPGO: ${{ matrix.usePgo && 1 || 0 }}
-      run: |
-        dotnet test `
-          --blame-crash-dump-type full --blame-hang-timeout 20m --blame-hang-dump-type full `
-          -f ${{ matrix.dotnet.tfm }} -a ${{ matrix.arch }} `
-          -l:"trx;LogFileName=$($env:LOG_FILE_NAME).trx" release_${{ matrix.dotnet.tfm }}/MonoMod.UnitTest.dll
-
-    - name: Start FreeBSD VM
-      if: ${{ matrix.os.freeBsdVersion }}
-      id: freebsd
-      uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360 # v1.8.0
-      with:
-        operating_system: freebsd
-        version: ${{ matrix.os.freeBsdVersion }}
-        shell: sh
-        sync_files: 'false'
-
-    - name: Run tests (FreeBSD)
-      if: ${{ matrix.os.freeBsdVersion }}
-      shell: cpa.sh {0} --sync-files runner-to-vm --environment-variables TFM LOG_FILE_NAME DOTNET_NOLOGO DOTNET_TELEMETRY_OPTOUT DOTNET_ReadyToRun DOTNET_TC_QuicJitForLoops DOTNET_TieredPGO MONOMOD_LogInMemory
+      if: ${{ matrix.dotnet.pgo }}
       env:
         TFM: ${{ matrix.dotnet.tfm }}
+        TEST_ARCH: ${{ matrix.arch }}
         DOTNET_ReadyToRun: ${{ !matrix.usePgo && 1 || 0 }}
         DOTNET_TC_QuicJitForLoops: ${{ matrix.usePgo && 1 || 0 }}
         DOTNET_TieredPGO: ${{ matrix.usePgo && 1 || 0 }}
       run: |
-        set -eu
-        # The quarterly ports repository can lag behind the .NET version in the matrix.
-        sudo mkdir -p /usr/local/etc/pkg/repos
-        printf '%s\n' 'FreeBSD-ports: { url: "pkg+https://pkg.FreeBSD.org/${ABI}/latest" }' \
-          | sudo tee /usr/local/etc/pkg/repos/FreeBSD.conf >/dev/null
-        sudo pkg install -y -r FreeBSD-ports dotnet
-        dotnet --info
+        set -- --logger "trx;LogFileName=${LOG_FILE_NAME}.trx" "release_${TFM}/MonoMod.UnitTest.dll"
+        if [ "$(uname -s)" = FreeBSD ]; then
+          ulimit -c unlimited
+          exec timeout 20m dotnet test --results-directory TestResults "$@"
+        else
+          exec dotnet test \
+            --blame-crash-dump-type full --blame-hang-timeout 20m --blame-hang-dump-type full \
+            -f "$TFM" -a "$TEST_ARCH" "$@"
+        fi
 
-        mkdir -p artifacts/dumps
-        sudo sysctl "kern.corefile=$PWD/artifacts/dumps/%N.%P.core"
-        ulimit -c unlimited
-        timeout 20m dotnet test "release_${TFM}/MonoMod.UnitTest.dll" \
-          --results-directory TestResults --logger "trx;LogFileName=${LOG_FILE_NAME}.trx"
-
-    # cpa.sh skips its automatic copy-back when the test command exits nonzero.
+    # Sync separately so a test failure doesn't prevent copying the results back.
     - name: Collect FreeBSD test results and dumps
       if: ${{ !cancelled() && steps.freebsd.outcome == 'success' }}
       shell: bash
@@ -238,6 +246,7 @@ jobs:
           
     - name: Run tests (Mono)
       if: ${{ matrix.dotnet.isMono }}
+      shell: pwsh
       env:
         TFM: ${{ matrix.dotnet.tfm }}
         RUNNER_TFM: ${{ steps.setup_mono.outputs.runner_tfm }}
