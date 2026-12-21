@@ -165,15 +165,19 @@ jobs:
         sync_files: 'false'
         environment_variables: DOTNET_NOLOGO DOTNET_TELEMETRY_OPTOUT
 
-    - name: Install LLDB
+    # The quarterly repository lags behind .NET servicing releases.
+    - name: Use latest FreeBSD packages
       if: ${{ matrix.os.freeBsdVersion }}
       shell: cpa.sh {0} --sync-files none
       run: |
-        # The quarterly ports repository lags behind .NET servicing releases.
         sudo mkdir -p /usr/local/etc/pkg/repos
         printf '%s\n' 'FreeBSD-ports: { url: "pkg+https://pkg.FreeBSD.org/${ABI}/latest" }' \
           | sudo tee /usr/local/etc/pkg/repos/FreeBSD.conf >/dev/null
-        sudo pkg install -y -r FreeBSD-ports llvm21 python3
+
+    - name: Install LLDB
+      if: ${{ matrix.os.freeBsdVersion }}
+      shell: cpa.sh {0} --sync-files none
+      run: sudo pkg install -y -r FreeBSD-ports llvm21 python3
 
     - name: Install .NET
       if: ${{ matrix.os.freeBsdVersion }}
