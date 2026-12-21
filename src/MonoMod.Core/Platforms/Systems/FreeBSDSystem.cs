@@ -325,7 +325,7 @@ namespace MonoMod.Core.Platforms.Systems
                 var result = FreeBSD.Fdlopen((int)fd, FreeBSD.DlopenFlags.RTLD_NOW | FreeBSD.DlopenFlags.RTLD_LOCAL);
                 if (result == null)
                 {
-                    var pMessage = Unix.Dlerror();
+                    var pMessage = FreeBSD.Dlerror();
                     var message = Marshal.PtrToStringAnsi((IntPtr)pMessage);
                     MMDbgLog.Error($"fdlopen({fd}) failed with '{message}'");
                     throw new Win32Exception(message);
