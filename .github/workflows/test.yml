@@ -165,7 +165,7 @@ jobs:
         sync_files: 'false'
         environment_variables: DOTNET_NOLOGO DOTNET_TELEMETRY_OPTOUT
 
-    # The quarterly repository lags behind .NET servicing releases.
+    # The FreeBSD .NET SDK archives are built against the latest package set (e.g. libunwind-devel's layout).
     - name: Use latest FreeBSD packages
       if: ${{ matrix.os.freeBsdVersion }}
       shell: cpa.sh {0} --sync-files none
@@ -181,17 +181,19 @@ jobs:
 
     - name: Install .NET
       if: ${{ matrix.os.freeBsdVersion }}
-      shell: cpa.sh {0} --sync-files none --environment-variables DOTNET_PKG DOTNET_VERSION
+      shell: cpa.sh {0} --sync-files none --environment-variables DOTNET_SDK_URL DOTNET_SDK_SHA256
       env:
-        DOTNET_PKG: ${{ matrix.dotnet.freeBsdPackage }}
-        DOTNET_VERSION: ${{ matrix.dotnet.sdk }}
+        DOTNET_SDK_URL: ${{ matrix.dotnet.freeBsdSdkUrl }}
+        DOTNET_SDK_SHA256: ${{ matrix.dotnet.freeBsdSdkSha256 }}
       run: |
-        sudo pkg install -y -r FreeBSD-ports "${DOTNET_PKG:?}"
-        # Ports moves the unversioned package to each new major release, so fail rather than test the wrong runtime.
-        if ! dotnet --list-runtimes | grep -q "^Microsoft\.NETCore\.App ${DOTNET_VERSION:?}\."; then
-          echo "Package $DOTNET_PKG does not provide .NET $DOTNET_VERSION" >&2
-          exit 1
-        fi
+        sudo pkg install -y -r FreeBSD-ports icu krb5 libinotify libunwind-devel
+        archive=$(mktemp)
+        curl --fail --location --retry 3 --output "$archive" "${DOTNET_SDK_URL:?}"
+        sha256 -c "${DOTNET_SDK_SHA256:?}" "$archive"
+        sudo mkdir -p /usr/local/share/dotnet
+        sudo tar -xzf "$archive" -C /usr/local/share/dotnet
+        sudo ln -sf /usr/local/share/dotnet/dotnet /usr/local/bin/dotnet
+        rm -f "$archive"
 
     - name: Prepare FreeBSD core dumps
       if: ${{ matrix.os.freeBsdVersion }}
