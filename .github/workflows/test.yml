@@ -9,10 +9,6 @@ on:
       title:
         type: string
   
-defaults:
-  run:
-    shell: pwsh
-
 env:
   DOTNET_TELEMETRY_OPTOUT: true
   DOTNET_NOLOGO: true
@@ -47,8 +43,11 @@ jobs:
     name: ${{ matrix.title }}
     runs-on: ${{ matrix.os.runner }}
     container: ${{ matrix.container }}
+    defaults:
+      run:
+        shell: ${{ matrix.os.freeBsdVersion && 'cpa.sh {0} --sync-files none' || 'pwsh' }}
     env:
-      LOG_FILE_NAME: testresults.${{ matrix.os.runner }}.${{ matrix.dotnet.id != '' && matrix.dotnet.id || matrix.dotnet.sdk }}.${{ matrix.arch }}
+      LOG_FILE_NAME: testresults.${{ matrix.os.freeBsdVersion && format('freebsd-{0}', matrix.os.freeBsdVersion) || matrix.os.runner }}.${{ matrix.dotnet.id != '' && matrix.dotnet.id || matrix.dotnet.sdk }}.${{ matrix.arch }}
 
     steps:
     # MacOS 13 ships an LLDB that doesn't work properly for crashes off the main thread. We install LLVM from Brew for its LLDB that doesn't have this issue.
@@ -101,10 +100,18 @@ jobs:
       with:
         lfs: true
         submodules: recursive
+
+    - name: Checkout LLDB scripts
+      if: ${{ matrix.os.freeBsdVersion }}
+      uses: actions/checkout@v6
+      with:
+        sparse-checkout: /.github/lldb/
+        sparse-checkout-cone-mode: false
+        persist-credentials: false
         
     # Note: All of the SDKs we install have to be for the target architecture. Otherwise, we get issues when the default != the target.
     - name: Install global SDK
-      if: ${{ ! matrix.dotnet.needsRestore }}
+      if: ${{ ! matrix.dotnet.needsRestore && ! matrix.os.freeBsdVersion }}
       uses: nike4613/install-dotnet@cc706db77ed67745a4a4cbae19b2869220e34d27
       with:
         architecture: ${{ matrix.arch }}
@@ -137,14 +144,63 @@ jobs:
       uses: actions/download-artifact@v7
       with:
         name: test-assets
+
         
     - name: Install test target runtime
-      if: ${{ matrix.dotnet.sdk != '' }}
+      if: ${{ matrix.dotnet.sdk != '' && ! matrix.os.freeBsdVersion }}
       uses: nike4613/install-dotnet@cc706db77ed67745a4a4cbae19b2869220e34d27
       with:
         version: ${{ matrix.dotnet.sdk }}
         architecture: ${{ matrix.arch }}
         runtime: dotnet
+
+    - name: Start FreeBSD VM
+      if: ${{ matrix.os.freeBsdVersion }}
+      id: freebsd
+      uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360 # v1.8.0
+      with:
+        operating_system: freebsd
+        version: ${{ matrix.os.freeBsdVersion }}
+        shell: sh
+        sync_files: 'false'
+        environment_variables: DOTNET_NOLOGO DOTNET_TELEMETRY_OPTOUT
+
+    # The FreeBSD .NET SDK archives are built against the latest package set (e.g. libunwind-devel's layout).
+    - name: Use latest FreeBSD packages
+      if: ${{ matrix.os.freeBsdVersion }}
+      shell: cpa.sh {0} --sync-files none
+      run: |
+        sudo mkdir -p /usr/local/etc/pkg/repos
+        printf '%s\n' 'FreeBSD-ports: { url: "pkg+https://pkg.FreeBSD.org/${ABI}/latest" }' \
+          | sudo tee /usr/local/etc/pkg/repos/FreeBSD.conf >/dev/null
+
+    - name: Install LLDB
+      if: ${{ matrix.os.freeBsdVersion }}
+      shell: cpa.sh {0} --sync-files none
+      run: sudo pkg install -y -r FreeBSD-ports llvm21 python3
+
+    - name: Install .NET
+      if: ${{ matrix.os.freeBsdVersion }}
+      shell: cpa.sh {0} --sync-files none --environment-variables DOTNET_SDK_URL DOTNET_SDK_SHA256
+      env:
+        DOTNET_SDK_URL: ${{ matrix.dotnet.freeBsdSdkUrl }}
+        DOTNET_SDK_SHA256: ${{ matrix.dotnet.freeBsdSdkSha256 }}
+      run: |
+        sudo pkg install -y -r FreeBSD-ports icu krb5 libinotify libunwind libunwind-devel
+        archive=$(mktemp)
+        curl --fail --location --retry 3 --output "$archive" "${DOTNET_SDK_URL:?}"
+        sha256 -c "${DOTNET_SDK_SHA256:?}" "$archive"
+        sudo mkdir -p /usr/local/share/dotnet
+        sudo tar -xzf "$archive" -C /usr/local/share/dotnet
+        sudo ln -sf /usr/local/share/dotnet/dotnet /usr/local/bin/dotnet
+        rm -f "$archive"
+
+    - name: Prepare FreeBSD core dumps
+      if: ${{ matrix.os.freeBsdVersion }}
+      shell: cpa.sh {0} --sync-files runner-to-vm
+      run: |
+        mkdir -p artifacts/dumps
+        sudo sysctl "kern.corefile=$PWD/artifacts/dumps/%N.%P.core"
 
     - name: Setup Mono
       if: ${{ matrix.dotnet.isMono }}
@@ -163,7 +219,7 @@ jobs:
         ConvertTo-Json @{runtimeOptions=@{additionalProbingPaths=@($env:NUGET_PACKAGES)}} > release_${{ matrix.dotnet.tfm }}/MonoMod.UnitTest.runtimeconfig.dev.json
 
     - name: Run tests
-      if: ${{ ! matrix.dotnet.isMono && ! matrix.dotnet.pgo }}
+      if: ${{ ! matrix.dotnet.isMono && ! matrix.dotnet.pgo && ! matrix.os.freeBsdVersion }}
       # Note: these jobs don't check out the repo, so this can't live in a script under .github/
       run: |
         $testArgs = @(
@@ -185,7 +241,7 @@ jobs:
         exit $LastExitCode;
 
     - name: Run tests (PGO)
-      if: ${{ matrix.dotnet.pgo }}
+      if: ${{ matrix.dotnet.pgo && ! matrix.os.freeBsdVersion }}
       env:
         DOTNET_ReadyToRun: ${{ !matrix.usePgo && 1 || 0 }}
         DOTNET_TC_QuicJitForLoops: ${{ matrix.usePgo && 1 || 0 }}
@@ -195,6 +251,31 @@ jobs:
           --blame-crash-dump-type full --blame-hang-timeout 20m --blame-hang-dump-type full `
           -f ${{ matrix.dotnet.tfm }} -a ${{ matrix.arch }} `
           -l:"trx;LogFileName=$($env:LOG_FILE_NAME).trx" release_${{ matrix.dotnet.tfm }}/MonoMod.UnitTest.dll
+
+    - name: Run tests (FreeBSD)
+      if: ${{ matrix.os.freeBsdVersion }}
+      shell: cpa.sh {0} --sync-files none --environment-variables TFM LOG_FILE_NAME DOTNET_ReadyToRun DOTNET_TC_QuicJitForLoops DOTNET_TieredPGO MONOMOD_LogInMemory
+      env:
+        TFM: ${{ matrix.dotnet.tfm }}
+        DOTNET_ReadyToRun: ${{ !matrix.usePgo && 1 || 0 }}
+        DOTNET_TC_QuicJitForLoops: ${{ matrix.usePgo && 1 || 0 }}
+        DOTNET_TieredPGO: ${{ matrix.usePgo && 1 || 0 }}
+      run: |
+        ulimit -c unlimited
+        export DUMPS_PATH="$PWD/artifacts/dumps"
+        export RWD_TIMEOUT_SECONDS=1200 RWD_LLDB=lldb21
+        export RWD_LOG_PREFIX="$PWD/diaglog.lldb"
+        lldb21 --version
+        # Debug the test host, not the VSTest driver that launches it.
+        exec dotnet test "release_${TFM}/MonoMod.UnitTest.dll" \
+          --results-directory TestResults --logger "trx;LogFileName=${LOG_FILE_NAME}.trx" \
+          -- "RunConfiguration.DotNetHostPath=$PWD/.github/lldb/run-testhost.sh"
+
+    # Sync separately so a test failure doesn't prevent copying the results back.
+    - name: Collect FreeBSD test results and dumps
+      if: ${{ !cancelled() && steps.freebsd.outcome == 'success' }}
+      shell: bash
+      run: cpa.sh --sync-files vm-to-runner
           
     - name: Run tests (Mono)
       if: ${{ matrix.dotnet.isMono }}

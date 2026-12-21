@@ -7,6 +7,8 @@ internal sealed record Dotnet : Enableable
     public required string Name { get; init; }
     public string? Id { get; init; }
     public string? Sdk { get; init; }
+    public string? FreeBsdSdkUrl { get; init; }
+    public string? FreeBsdSdkSha256 { get; init; }
     public required string TFM { get; init; }
     public bool NeedsRestore { get; init; }
 
@@ -117,23 +119,27 @@ internal sealed record Dotnet : Enableable
         {
             Name = ".NET 10.0",
             Sdk = "10.0",
+            FreeBsdSdkUrl = "https://github.com/sec/dotnet-core-freebsd-source-build/releases/download/10.0.114-ports/dotnet-sdk-10.0.114-freebsd.15-x64.tar.gz",
+            FreeBsdSdkSha256 = "c7a3d8f07e68443bf7a739568bfe23db3597b7acdcd4efbcb0ab16c8354cc538",
             TFM = "net10.0",
             HasPGO = true,
             MonoPackageSource = Constants.NuGetSource.NugetOrg,
             MonoPackageVersion = "10.0.0",
 
-            RIDs = ["win-x86", "win-x64", "win-arm64", "linux-x64", "linux-arm", "linux-arm64", "linux-musl-x64", "linux-musl-arm", "linux-musl-arm64", "osx-x64", "osx-arm64"]
+            RIDs = ["win-x86", "win-x64", "win-arm64", "linux-x64", "linux-arm", "linux-arm64", "linux-musl-x64", "linux-musl-arm", "linux-musl-arm64", "osx-x64", "osx-arm64", "freebsd-x64"]
         },
         new()
         {
             Name = ".NET 11.0",
             Sdk = "11.0",
+            FreeBsdSdkUrl = "https://github.com/sec/dotnet-core-freebsd-source-build/releases/download/11.0.100-vmr/dotnet-sdk-11.0.100-freebsd.15-x64.tar.gz",
+            FreeBsdSdkSha256 = "2bfb2348ac016ae68151ebf9c93708682e1e3283182b65b78a2c441ba2bcdc26",
             TFM = "net11.0",
             HasPGO = true,
             MonoPackageSource = Constants.NuGetSource.NugetOrg,
             MonoPackageVersion = "11.0.0",
 
-            RIDs = ["win-x86", "win-x64", "win-arm64", "linux-x64", "linux-arm", "linux-arm64", "linux-musl-x64", "linux-musl-arm", "linux-musl-arm64", "osx-x64", "osx-arm64"]
+            RIDs = ["win-x86", "win-x64", "win-arm64", "linux-x64", "linux-arm", "linux-arm64", "linux-musl-x64", "linux-musl-arm", "linux-musl-arm64", "osx-x64", "osx-arm64", "freebsd-x64"]
         }
     ];
 }
