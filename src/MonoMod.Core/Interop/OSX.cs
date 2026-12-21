@@ -20,6 +20,12 @@ namespace MonoMod.Core.Interop
         [DllImport(LibSystem, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mkstemp")]
         public static extern unsafe int MkSTemp(byte* template);
 
+        [DllImport(LibSystem, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mkdtemp")]
+        public static extern unsafe byte* MkDTemp(byte* template);
+
+        [DllImport(LibSystem, CallingConvention = CallingConvention.Cdecl, EntryPoint = "write")]
+        public static extern unsafe nint Write(int fd, IntPtr buf, nint count);
+
         [DllImport(LibSystem, CallingConvention = CallingConvention.Cdecl, EntryPoint = "close")]
         public static extern unsafe int Close(int fd);
 

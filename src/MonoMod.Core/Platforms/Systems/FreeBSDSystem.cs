@@ -274,14 +274,50 @@ namespace MonoMod.Core.Platforms.Systems
             // libc/pthread symbols, all of which FreeBSD's base system provides.
             const string soname = "exhelper_linux_x86_64.so";
 
-            string fname;
+            IntPtr lib;
             using (var embedded = Assembly.GetExecutingAssembly().GetManifestResourceStream(soname))
             {
                 Helpers.Assert(embedded is not null);
-                fname = UnixNativeLibraryDrop.Instance.DropLibrary(embedded, NEHTempl);
+                lib = FreeBSDNativeLibraryDrop.Instance.DropLibrary(embedded, soname);
             }
 
-            return PosixExceptionHelper.CreateHelper(arch, fname);
+            return PosixExceptionHelper.CreateHelper(arch, lib);
+        }
+
+        private sealed class FreeBSDNativeLibraryDrop : UnixNativeLibraryDrop
+        {
+            public new static readonly FreeBSDNativeLibraryDrop Instance = new();
+
+            protected unsafe override nint CreateTempFd(string fileName, out string? filePath)
+            {
+                // FreeBSD has SHM_ANON which lets us create a shared memory object a la Linux's memfd
+                MMDbgLog.Trace($"Trying shm_open(SHM_ANON) to drop {fileName}");
+                var fd = Unix.ShmOpen(FreeBSD.ShmAnon, Unix.OpenFlags.Create | Unix.OpenFlags.ReadWrite, 0x180);
+                if (fd != -1)
+                {
+                    // we succeeded
+                    filePath = null;
+                    return fd;
+                }
+
+                MMDbgLog.Warning($"shm_open failed with errno={Unix.Errno}, using normal tempfs");
+                return base.CreateTempFd(fileName, out filePath);
+            }
+
+            protected unsafe override nint OpenLibrary(nint fd, string? filePath)
+            {
+                // FreeBSD has fdlopen that just does this for us
+                var result = FreeBSD.Fdlopen((int)fd, FreeBSD.DlopenFlags.RTLD_NOW | FreeBSD.DlopenFlags.RTLD_LOCAL);
+                if (result == null)
+                {
+                    var errno = Unix.Errno;
+                    var ex = new Win32Exception(errno);
+                    MMDbgLog.Error($"fdlopen({fd}) failed with errno={errno}: {ex}");
+                    throw ex;
+                }
+
+                return (nint)result;
+            }
         }
 
         public IntPtr GetNativeJitHookConfig(uint runtimeId, int runtimeMajMin)

@@ -15,7 +15,9 @@ namespace MonoMod.Core.Interop
         public const Unix.MmapFlags MapFixedExcl = Unix.MmapFlags.Fixed | (Unix.MmapFlags)0x4000;
         public const Unix.SysconfName ScPageSize = (Unix.SysconfName)47;
         // Unix.PipeFlags.CloseOnExec is the Linux value
-        public const Unix.PipeFlags PipeCloseOnExec = (Unix.PipeFlags)0x100000;
+        public const Unix.OpenFlags PipeCloseOnExec = (Unix.OpenFlags)0x100000;
+
+        public static byte* ShmAnon => (byte*)(nint)1;
 
         private const int KernProcPid = 1;
         public const int KvmeProtRead = 0x1;
@@ -23,6 +25,17 @@ namespace MonoMod.Core.Interop
         // off_t is always 64 bits wide on FreeBSD
         [DllImport(Unix.LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mmap")]
         public static extern nint Mmap(IntPtr addr, nuint length, Unix.Protection prot, Unix.MmapFlags flags, int fd, long offset);
+
+        [DllImport(Unix.LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "fdlopen")]
+        public static extern void* Fdlopen(int fd, DlopenFlags mode);
+
+        public enum DlopenFlags : int
+        {
+            RTLD_LAZY = 0x0001,
+            RTLD_NOW = 0x0002,
+            RTLD_LOCAL = 0x0000,
+            RTLD_GLOBAL = 0x0100,
+        }
 
         /// <summary>
         /// <c>struct dl_phdr_info</c>

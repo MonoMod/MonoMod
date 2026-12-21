@@ -9,7 +9,7 @@ using System.IO;
 
 namespace MonoMod.Core.Interop;
 
-internal static class Linux
+internal static partial class Linux
 {
     internal static class Procfs
     {

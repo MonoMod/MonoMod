@@ -1,4 +1,5 @@
-﻿using System;
+﻿using MonoMod.Interop;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
@@ -208,13 +209,13 @@ namespace MonoMod.Utils
 
             public override unsafe bool TryGetExport(IntPtr handle, string name, out IntPtr ptr)
             {
-                var arr = Interop.Xplat.MarshalToUtf8(name);
+                var arr = Xplat.MarshalToUtf8(name);
                 IntPtr result;
                 fixed (byte* pName = arr)
                 {
                     ptr = result = Interop.Windows.GetProcAddress(new((void*)handle), (sbyte*)pName);
                 }
-                Interop.Xplat.FreeMarshalledArray(arr);
+                Xplat.FreeMarshalledArray(arr);
                 return result != IntPtr.Zero;
             }
 

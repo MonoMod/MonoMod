@@ -17,7 +17,7 @@ namespace MonoMod.Core.Interop
         public static extern unsafe nint Write(int fd, IntPtr buf, nint count);
 
         [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "pipe2")]
-        public static extern unsafe int Pipe2(int* pipefd, PipeFlags flags);
+        public static extern unsafe int Pipe2(int* pipefd, OpenFlags flags);
 
         [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "close")]
         public static extern unsafe int Close(int fd);
@@ -40,6 +40,18 @@ namespace MonoMod.Core.Interop
         [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mkstemp")]
         public static extern unsafe int MkSTemp(byte* template);
 
+        [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mkdtemp")]
+        public static extern unsafe byte* MkDTemp(byte* template);
+
+        [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "open")]
+        public static extern unsafe int Open(byte* name, OpenFlags oflag);
+
+        [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "shm_open")]
+        public static extern unsafe int ShmOpen(byte* name, OpenFlags oflag, uint mode);
+
+        [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "shm_unlink")]
+        public static extern unsafe int ShmUnlink(byte* name);
+
         [DllImport(LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "__errno_location")]
         public static extern unsafe int* __errno_location();
 
@@ -58,8 +70,16 @@ namespace MonoMod.Core.Interop
         }
 
         [Flags]
-        public enum PipeFlags : int
+        public enum OpenFlags : int
         {
+            ReadOnly = 0,
+            WriteOnly = 1 << 0,
+            ReadWrite = 1 << 1,
+            Create = 1 << 6,
+
+            /// <summary>
+            /// NOTE: This is the LINUX value.
+            /// </summary>
             CloseOnExec = 0x80000
         }
 
