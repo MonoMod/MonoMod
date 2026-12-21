@@ -26,6 +26,9 @@ namespace MonoMod.Core.Interop
         [DllImport(Unix.LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mmap")]
         public static extern nint Mmap(IntPtr addr, nuint length, Unix.Protection prot, Unix.MmapFlags flags, int fd, long offset);
 
+        [DllImport(Unix.LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ftruncate")]
+        public static extern int FTruncate(int fd, long length);
+
         [DllImport(Unix.LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "fdlopen")]
         public static extern void* Fdlopen(int fd, DlopenFlags mode);
 

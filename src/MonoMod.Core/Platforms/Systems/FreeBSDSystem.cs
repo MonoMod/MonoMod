@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -302,6 +303,20 @@ namespace MonoMod.Core.Platforms.Systems
 
                 MMDbgLog.Warning($"shm_open failed with errno={Unix.Errno}, using normal tempfs");
                 return base.CreateTempFd(fileName, out filePath);
+            }
+
+            protected override void CopyToFd(Stream sourceStream, nint fd)
+            {
+                // update the size before using the base class's write loop
+                if (FreeBSD.FTruncate((int)fd, sourceStream.Length) != 0)
+                {
+                    var errno = Unix.Errno;
+                    var ex = new Win32Exception(errno);
+                    MMDbgLog.Error($"ftruncate({fd}, {sourceStream.Length}) failed with errno={errno}: {ex}");
+                    throw ex;
+                }
+
+                base.CopyToFd(sourceStream, fd);
             }
 
             protected unsafe override nint OpenLibrary(nint fd, string? filePath)
