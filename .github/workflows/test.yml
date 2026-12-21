@@ -186,7 +186,7 @@ jobs:
         DOTNET_SDK_URL: ${{ matrix.dotnet.freeBsdSdkUrl }}
         DOTNET_SDK_SHA256: ${{ matrix.dotnet.freeBsdSdkSha256 }}
       run: |
-        sudo pkg install -y -r FreeBSD-ports icu krb5 libinotify libunwind-devel
+        sudo pkg install -y -r FreeBSD-ports icu krb5 libinotify libunwind libunwind-devel
         archive=$(mktemp)
         curl --fail --location --retry 3 --output "$archive" "${DOTNET_SDK_URL:?}"
         sha256 -c "${DOTNET_SDK_SHA256:?}" "$archive"

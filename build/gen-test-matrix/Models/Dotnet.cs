@@ -132,12 +132,14 @@ internal sealed record Dotnet : Enableable
         {
             Name = ".NET 11.0",
             Sdk = "11.0",
+            FreeBsdSdkUrl = "https://github.com/sec/dotnet-core-freebsd-source-build/releases/download/11.0.100-vmr/dotnet-sdk-11.0.100-freebsd.15-x64.tar.gz",
+            FreeBsdSdkSha256 = "2bfb2348ac016ae68151ebf9c93708682e1e3283182b65b78a2c441ba2bcdc26",
             TFM = "net11.0",
             HasPGO = true,
             MonoPackageSource = Constants.NuGetSource.NugetOrg,
             MonoPackageVersion = "11.0.0",
 
-            RIDs = ["win-x86", "win-x64", "win-arm64", "linux-x64", "linux-arm", "linux-arm64", "linux-musl-x64", "linux-musl-arm", "linux-musl-arm64", "osx-x64", "osx-arm64"]
+            RIDs = ["win-x86", "win-x64", "win-arm64", "linux-x64", "linux-arm", "linux-arm64", "linux-musl-x64", "linux-musl-arm", "linux-musl-arm64", "osx-x64", "osx-arm64", "freebsd-x64"]
         }
     ];
 }
