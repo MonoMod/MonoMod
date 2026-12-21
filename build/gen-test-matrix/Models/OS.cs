@@ -150,8 +150,8 @@ internal sealed record OS : Enableable
             UnityDllName = "monobdwgc-2.0", // TODO: is this correct?
             DllPrefix = "lib",
             DllSuffix = ".dylib",
-
-            // GitHub's MacOS-14 runners are seemingly dead
+            
+            // MacOS 14 isn't supported by Apple anymore
             Enabled = false,
 
             Arch = [
@@ -170,6 +170,9 @@ internal sealed record OS : Enableable
             DllPrefix = "lib",
             DllSuffix = ".dylib",
 
+            // MacOS 15 isn't supported by Apple anymore
+            Enabled = false,
+
             Arch = [
                 //new() { RidName = "x64", UnityName = "macos_x64" }, // note: this comes from Rosetta
                 new() { RidName = "arm64", UnityName = "macos_arm64", IsRunnerArch = true },
@@ -185,6 +188,9 @@ internal sealed record OS : Enableable
             UnityDllName = "monobdwgc-2.0", // TODO: is this correct?
             DllPrefix = "lib",
             DllSuffix = ".dylib",
+            
+            // MacOS 15 isn't supported by Apple anymore
+            Enabled = false,
 
             Arch = [
                 new() { RidName = "x64", UnityName = "macos_x64", IsRunnerArch = true },
@@ -216,6 +222,9 @@ internal sealed record OS : Enableable
             UnityDllName = "monobdwgc-2.0", // TODO: is this correct?
             DllPrefix = "lib",
             DllSuffix = ".dylib",
+            
+            // GitHub hates MacOS, especially Intel MacOS
+            Enabled = false,
 
             Arch = [
                 new() { RidName = "x64", UnityName = "macos_x64", IsRunnerArch = true },
