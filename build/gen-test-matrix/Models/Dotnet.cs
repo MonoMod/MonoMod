@@ -7,6 +7,8 @@ internal sealed record Dotnet : Enableable
     public required string Name { get; init; }
     public string? Id { get; init; }
     public string? Sdk { get; init; }
+    public string? FreeBsdSdkUrl { get; init; }
+    public string? FreeBsdSdkSha256 { get; init; }
     public required string TFM { get; init; }
     public bool NeedsRestore { get; init; }
 
@@ -117,6 +119,8 @@ internal sealed record Dotnet : Enableable
         {
             Name = ".NET 10.0",
             Sdk = "10.0",
+            FreeBsdSdkUrl = "https://github.com/sec/dotnet-core-freebsd-source-build/releases/download/10.0.114-ports/dotnet-sdk-10.0.114-freebsd.15-x64.tar.gz",
+            FreeBsdSdkSha256 = "c7a3d8f07e68443bf7a739568bfe23db3597b7acdcd4efbcb0ab16c8354cc538",
             TFM = "net10.0",
             HasPGO = true,
             MonoPackageSource = Constants.NuGetSource.NugetOrg,

@@ -7,7 +7,7 @@ General purpose .NET assembly modding "basework", powered by [cecil](https://git
 
 [![Build and Test](https://github.com/MonoMod/MonoMod/actions/workflows/ci.yml/badge.svg)](https://github.com/MonoMod/MonoMod/actions/workflows/ci.yml)
 
-CI also runs the Linux-built test assemblies on FreeBSD 15.1 (x64) with .NET 10, with tiered PGO both enabled and disabled.
+CI also runs the Linux-built test assemblies on FreeBSD 15.1 (x64) with .NET 10, with tiered PGO both enabled and disabled. FreeBSD SDK archives and checksums are pinned per runtime in [`Dotnet.cs`](build/gen-test-matrix/Models/Dotnet.cs).
 
 | NuGet: Utils | NuGet: RuntimeDetour | NuGet: HookGen |
 | -- | -- | -- |

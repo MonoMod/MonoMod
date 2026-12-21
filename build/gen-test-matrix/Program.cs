@@ -28,8 +28,9 @@ async Task EmitJobsForOsArch(OS os, Arch arch, Emulator? emu)
     var rid = $"{os.RidName}-{arch.RidName}";
     var container = os.UseContainer && containers.TryGetValue(rid, out var ctag) ? containerNameBase + ctag : null;
 
-    foreach (var dotnet in Dotnet.Versions)
+    foreach (var runtime in Dotnet.Versions)
     {
+        var dotnet = os.FreeBsdVersion is not null ? runtime : runtime with { FreeBsdSdkUrl = null, FreeBsdSdkSha256 = null };
         if (!dotnet.Enabled) continue;
 
         // skip frameworks if the OS doesn't support framework
