@@ -36,8 +36,8 @@ MethodBase      -> MethodReference          : Context.Import(operand)
 MethodBase      -> IMetadataTokenProvider   : Context.Import(operand)
 uint            -> int                      : unchecked((int)operand)
 ulong           -> long                     : unchecked((long)operand)
-Instruction     -> ILLabel                  : MarkLabel(operand)
-Instruction[]   -> ILLabel[]                : operand.Select(MarkLabel).ToArray()
+Instruction     -> ILLabel                  : Context.DefineLabel(operand)
+Instruction[]   -> ILLabel[]                : operand.Select(Context.DefineLabel).ToArray()
 
 # ILMatcher definitions don't have a convertExpr, because we don't need to create
 # instances of the target type. Instead, we compare against them, using IsEquivalent
