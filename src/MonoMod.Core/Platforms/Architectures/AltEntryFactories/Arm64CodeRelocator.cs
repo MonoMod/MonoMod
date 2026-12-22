@@ -476,6 +476,12 @@ namespace MonoMod.Core.Platforms.Architectures.AltEntryFactories
         private static uint EncodeBranch(uint opcode, ulong target, ulong pc)
             => opcode | ((uint)((long)(target - pc) >> 2) & 0x03FFFFFF);
 
+        internal static uint EncodeDirectBranch(ulong target, ulong pc)
+            => EncodeBranch(BranchOpcode, target, pc);
+
+        internal static bool CanDirectBranch(ulong target, ulong pc)
+            => ((target | pc) & 3) == 0 && FitsBranch(target, pc, 26);
+
         private static bool IsCompareAndBranch(uint raw)
             => (raw & 0x7E000000) == 0x74000000;
 

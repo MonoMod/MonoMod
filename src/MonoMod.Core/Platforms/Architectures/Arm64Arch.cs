@@ -1,7 +1,9 @@
+using MonoMod.Core.Platforms.Architectures.AltEntryFactories;
 using MonoMod.Core.Utils;
 using MonoMod.Utils;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
 namespace MonoMod.Core.Platforms.Architectures
@@ -18,17 +20,37 @@ namespace MonoMod.Core.Platforms.Architectures
         public IAltEntryFactory AltEntryFactory { get; }
 
         private readonly ISystem System;
+        private readonly NearBranchKind nearBranchKind;
+        private readonly DirectBranchKind directBranchKind;
 
         public Arm64Arch(ISystem system)
         {
             System = system;
             AltEntryFactory = new AltEntryFactories.Arm64AltEntryFactory(system);
+            nearBranchKind = new NearBranchKind(system);
+            directBranchKind = new DirectBranchKind(nearBranchKind);
         }
 
+        [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+            Justification = "Ownership of the allocation is transferred correctly.")]
         public NativeDetourInfo ComputeDetourInfo(IntPtr from, IntPtr target, int maxSizeHint)
         {
             // Should work for arm64 as well
             x86Shared.FixSizeHint(ref maxSizeHint);
+
+            // a single instruction is the smallest patch possible, and is written atomically
+            if (maxSizeHint >= DirectBranchKind.InstructionSize)
+            {
+                if (Arm64CodeRelocator.CanDirectBranch((ulong)target, (ulong)from))
+                {
+                    return new(from, target, directBranchKind, null);
+                }
+
+                if (nearBranchKind.TryAllocateStub(from, out var stub))
+                {
+                    return new(from, target, nearBranchKind, stub);
+                }
+            }
 
             if (maxSizeHint < BranchRegisterKind.Instance.Size)
             {
@@ -383,6 +405,141 @@ namespace MonoMod.Core.Platforms.Architectures
                 disposeOldAlloc = true;
                 // the retarget logic for rel32 is just the same as the normal patch
                 // the patcher should re-patch the target method with the new bytes, and dispose the old allocation, if present
+                return GetBytes(origInfo.From, to, buffer, data, out allocationHandle);
+            }
+        }
+
+        // b target
+        private sealed class DirectBranchKind : DetourKindBase
+        {
+            public const int InstructionSize = 4;
+
+            private readonly NearBranchKind nearBranchKind;
+
+            public DirectBranchKind(NearBranchKind nearBranchKind)
+            {
+                this.nearBranchKind = nearBranchKind;
+            }
+
+            public override int Size => InstructionSize;
+
+            public override int GetBytes(IntPtr from, IntPtr to, Span<byte> buffer, object? data, out IDisposable? allocHandle)
+            {
+                Unsafe.WriteUnaligned(ref buffer[0], Arm64CodeRelocator.EncodeDirectBranch((ulong)to, (ulong)from));
+                allocHandle = null;
+                return Size;
+            }
+
+            [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+                Justification = "Ownership of the allocation is transferred correctly.")]
+            public override bool TryGetRetargetInfo(NativeDetourInfo orig, IntPtr to, int maxSize, out NativeDetourInfo retargetInfo)
+            {
+                if (Arm64CodeRelocator.CanDirectBranch((ulong)to, (ulong)orig.From))
+                {
+                    retargetInfo = orig with { To = to };
+                    return true;
+                }
+
+                // out of range; a near branch is the same size, so the patch doesn't grow
+                if (nearBranchKind.TryAllocateStub(orig.From, out var stub))
+                {
+                    retargetInfo = new(orig.From, to, nearBranchKind, stub);
+                    return true;
+                }
+
+                retargetInfo = default;
+                return false;
+            }
+
+            public override int DoRetarget(NativeDetourInfo origInfo, IntPtr to, Span<byte> buffer, object? data,
+                out IDisposable? allocationHandle, out bool needsRepatch, out bool disposeOldAlloc)
+            {
+                needsRepatch = true;
+                disposeOldAlloc = true;
+                return GetBytes(origInfo.From, to, buffer, data, out allocationHandle);
+            }
+        }
+
+        // b stub, where the stub is a BranchRegisterKind sequence within direct branch range
+        private sealed class NearBranchKind : DetourKindBase
+        {
+            // same margin as the alt entry factory, so the whole stub stays in range
+            private const int StubReach = (128 << 20) - (1 << 20);
+            private const int StubTargetOffset = 8;
+
+            private readonly ISystem system;
+
+            public NearBranchKind(ISystem system)
+            {
+                this.system = system;
+            }
+
+            public override int Size => DirectBranchKind.InstructionSize;
+
+            public bool TryAllocateStub(IntPtr from, [MaybeNullWhen(false)] out IAllocatedMemory stub)
+            {
+                var low = (nint)from > StubReach ? (nint)from - StubReach : 0;
+                var request = new PositionedAllocationRequest(from, low, (nint)from + StubReach,
+                    new(BranchRegisterKind.Instance.Size) { Executable = true });
+
+                if (!system.MemoryAllocator.TryAllocateInRange(request, out stub))
+                {
+                    return false;
+                }
+
+                if (!Arm64CodeRelocator.CanDirectBranch((ulong)stub.BaseAddress, (ulong)from))
+                {
+                    stub.Dispose();
+                    stub = null;
+                    return false;
+                }
+
+                return true;
+            }
+
+            public override int GetBytes(IntPtr from, IntPtr to, Span<byte> buffer, object? data, out IDisposable? allocHandle)
+            {
+                Helpers.ThrowIfArgumentNull(data);
+                var stub = (IAllocatedMemory)data;
+
+                // the stub is written before the branch to it
+                Span<byte> stubCode = stackalloc byte[BranchRegisterKind.Instance.Size];
+                _ = BranchRegisterKind.Instance.GetBytes(stub.BaseAddress, to, stubCode, null, out _);
+                system.PatchData(PatchTargetKind.Executable, stub.BaseAddress, stubCode, default);
+
+                Unsafe.WriteUnaligned(ref buffer[0], Arm64CodeRelocator.EncodeDirectBranch((ulong)stub.BaseAddress, (ulong)from));
+
+                allocHandle = stub;
+                return Size;
+            }
+
+            public override bool TryGetRetargetInfo(NativeDetourInfo orig, IntPtr to, int maxSize, out NativeDetourInfo retargetInfo)
+            {
+                // only the stub's target changes
+                retargetInfo = orig with { To = to };
+                return true;
+            }
+
+            public override int DoRetarget(NativeDetourInfo origInfo, IntPtr to, Span<byte> buffer, object? data,
+                out IDisposable? allocationHandle, out bool needsRepatch, out bool disposeOldAlloc)
+            {
+                Helpers.ThrowIfArgumentNull(data);
+                var stub = (IAllocatedMemory)data;
+
+                if (origInfo.InternalKind == this)
+                {
+                    Span<byte> target = stackalloc byte[sizeof(ulong)];
+                    Unsafe.WriteUnaligned(ref target[0], (ulong)to);
+                    system.PatchData(PatchTargetKind.Executable, (nint)stub.BaseAddress + StubTargetOffset, target, default);
+
+                    needsRepatch = false;
+                    disposeOldAlloc = false;
+                    allocationHandle = stub;
+                    return 0;
+                }
+
+                needsRepatch = true;
+                disposeOldAlloc = true;
                 return GetBytes(origInfo.From, to, buffer, data, out allocationHandle);
             }
         }
