@@ -38,18 +38,14 @@ namespace MonoMod.Core.Platforms.Architectures
             // Should work for arm64 as well
             x86Shared.FixSizeHint(ref maxSizeHint);
 
-            // a single instruction is the smallest patch possible, and is written atomically
-            if (maxSizeHint >= DirectBranchKind.InstructionSize)
+            if (Arm64CodeRelocator.CanDirectBranch((ulong)target, (ulong)from))
             {
-                if (Arm64CodeRelocator.CanDirectBranch((ulong)target, (ulong)from))
-                {
-                    return new(from, target, directBranchKind, null);
-                }
+                return new(from, target, directBranchKind, null);
+            }
 
-                if (nearBranchKind.TryAllocateStub(from, out var stub))
-                {
-                    return new(from, target, nearBranchKind, stub);
-                }
+            if (nearBranchKind.TryAllocateStub(from, out var stub))
+            {
+                return new(from, target, nearBranchKind, stub);
             }
 
             if (maxSizeHint < BranchRegisterKind.Instance.Size)
