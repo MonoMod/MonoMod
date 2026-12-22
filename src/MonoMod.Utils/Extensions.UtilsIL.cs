@@ -24,7 +24,7 @@ namespace MonoMod.Utils
             Helpers.ThrowIfArgumentNull(name);
             if (member == null)
                 return false;
-            return member.DeclaringType.FullName.Replace("+", "/", StringComparison.Ordinal) == typeFullName.Replace("+", "/", StringComparison.Ordinal) && member.Name == name;
+            return member.DeclaringType?.FullName.Replace("+", "/", StringComparison.Ordinal) == typeFullName.Replace("+", "/", StringComparison.Ordinal) && member.Name == name;
         }
 
         public static bool Is(this MemberReference member, Type type, string name)
@@ -33,7 +33,7 @@ namespace MonoMod.Utils
             Helpers.ThrowIfArgumentNull(name);
             if (member == null)
                 return false;
-            return member.DeclaringType.FullName.Replace("+", "/", StringComparison.Ordinal) == type.FullName?.Replace("+", "/", StringComparison.Ordinal)
+            return member.DeclaringType?.FullName.Replace("+", "/", StringComparison.Ordinal) == type.FullName?.Replace("+", "/", StringComparison.Ordinal)
                 && member.Name == name;
         }
 
@@ -67,11 +67,11 @@ namespace MonoMod.Utils
             if (name.Contains(' ', StringComparison.Ordinal))
             {
                 // ReturnType MethodName(ArgType,ArgType)
-                if (method.DeclaringType.FullName.Replace("+", "/", StringComparison.Ordinal) == typeFullName.Replace("+", "/", StringComparison.Ordinal) && method.GetID(withType: false).Replace("+", "/", StringComparison.Ordinal) == name.Replace("+", "/", StringComparison.Ordinal))
+                if (method.DeclaringType?.FullName.Replace("+", "/", StringComparison.Ordinal) == typeFullName.Replace("+", "/", StringComparison.Ordinal) && method.GetID(withType: false).Replace("+", "/", StringComparison.Ordinal) == name.Replace("+", "/", StringComparison.Ordinal))
                     return true;
             }
 
-            return method.DeclaringType.FullName.Replace("+", "/", StringComparison.Ordinal) == typeFullName.Replace("+", "/", StringComparison.Ordinal) && method.Name == name;
+            return method.DeclaringType?.FullName.Replace("+", "/", StringComparison.Ordinal) == typeFullName.Replace("+", "/", StringComparison.Ordinal) && method.Name == name;
         }
 
         public static bool Is(this MethodReference method, Type type, string name)
@@ -84,12 +84,12 @@ namespace MonoMod.Utils
             if (name.Contains(' ', StringComparison.Ordinal))
             {
                 // ReturnType MethodName(ArgType,ArgType)
-                if (method.DeclaringType.FullName.Replace("+", "/", StringComparison.Ordinal) == type.FullName?.Replace("+", "/", StringComparison.Ordinal)
+                if (method.DeclaringType?.FullName.Replace("+", "/", StringComparison.Ordinal) == type.FullName?.Replace("+", "/", StringComparison.Ordinal)
                     && method.GetID(withType: false).Replace("+", "/", StringComparison.Ordinal) == name.Replace("+", "/", StringComparison.Ordinal))
                     return true;
             }
 
-            return method.DeclaringType.FullName.Replace("+", "/", StringComparison.Ordinal) == type.FullName?.Replace("+", "/", StringComparison.Ordinal)
+            return method.DeclaringType?.FullName.Replace("+", "/", StringComparison.Ordinal) == type.FullName?.Replace("+", "/", StringComparison.Ordinal)
                 && method.Name == name;
         }
 

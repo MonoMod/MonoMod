@@ -44,5 +44,23 @@ namespace MonoMod.UnitTest
                 _ = dmd2.Generate();
             }
         }
+
+        [Fact]
+        public void IsByNameReturnsFalseForDynamicMethodRef()
+        {
+            var dm = new System.Reflection.Emit.DynamicMethod("Test DM", typeof(void), []);
+            using var dmd = new DynamicMethodDefinition("Test DM caller", typeof(void), []);
+            var instr = dmd.GetILProcessor().Create(Mono.Cecil.Cil.OpCodes.Call, dm);
+            var method = (Mono.Cecil.MethodReference)instr.Operand;
+            var member = (Mono.Cecil.MemberReference)instr.Operand;
+
+            // a DynamicMethod has no declaring type, so no type name can match it
+            Assert.False(instr.MatchCall("System.Console", "WriteLine"));
+            Assert.False(method.Is("System.Console", "System.Void WriteLine()"));
+            Assert.False(method.Is(typeof(System.Console), "WriteLine"));
+            Assert.False(method.Is(typeof(System.Console), "System.Void WriteLine()"));
+            Assert.False(member.Is("System.Console", "WriteLine"));
+            Assert.False(member.Is(typeof(System.Console), "WriteLine"));
+        }
     }
 }
