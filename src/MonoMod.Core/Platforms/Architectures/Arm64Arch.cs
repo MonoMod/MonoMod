@@ -368,22 +368,28 @@ namespace MonoMod.Core.Platforms.Architectures
         {
             public static readonly BranchRegisterKind Instance = new();
 
-            public override int Size => 4 + 4 + 8;
+            public const int SequenceSize = 4 + 4 + 8;
+            public const int TargetOffset = 8;
+
+            public override int Size => SequenceSize;
 
             public override int GetBytes(IntPtr from, IntPtr to, Span<byte> buffer, object? data, out IDisposable? allocHandle)
             {
-                ReadOnlySpan<byte> stubData = [
+                WriteSequence(buffer, to);
+                allocHandle = null;
+                return Size;
+            }
+
+            public static void WriteSequence(Span<byte> buffer, IntPtr target)
+            {
+                ReadOnlySpan<byte> code = [
                     0x49, 0x00, 0x00, 0x58, // ldr x9, _target
                     0x20, 0x01, 0x1F, 0xD6, // br x9
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // _target: .quad 0x0
                 ];
 
-                stubData.CopyTo(buffer);
-                Unsafe.WriteUnaligned(ref buffer[8], (ulong)to);
-
-                allocHandle = null;
-
-                return Size;
+                code.CopyTo(buffer);
+                var targetValue = (ulong)target;
+                MemoryMarshal.Write(buffer.Slice(TargetOffset), ref targetValue); // _target: .quad target
             }
 
             public override bool TryGetRetargetInfo(NativeDetourInfo orig, IntPtr to, int maxSize, out NativeDetourInfo retargetInfo)
@@ -421,9 +427,15 @@ namespace MonoMod.Core.Platforms.Architectures
 
             public override int GetBytes(IntPtr from, IntPtr to, Span<byte> buffer, object? data, out IDisposable? allocHandle)
             {
-                Unsafe.WriteUnaligned(ref buffer[0], Arm64CodeRelocator.EncodeDirectBranch((ulong)to, (ulong)from));
+                WriteBranch(buffer, from, to);
                 allocHandle = null;
                 return Size;
+            }
+
+            public static void WriteBranch(Span<byte> buffer, IntPtr from, IntPtr to)
+            {
+                var insn = Arm64CodeRelocator.EncodeDirectBranch((ulong)to, (ulong)from);
+                MemoryMarshal.Write(buffer, ref insn);
             }
 
             [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
@@ -460,8 +472,7 @@ namespace MonoMod.Core.Platforms.Architectures
         private sealed class NearBranchKind : DetourKindBase
         {
             // same margin as the alt entry factory, so the whole stub stays in range
-            private const int StubReach = (128 << 20) - (1 << 20);
-            private const int StubTargetOffset = 8;
+            private const int StubReach = 127 << 20;
 
             private readonly ISystem system;
 
@@ -476,7 +487,7 @@ namespace MonoMod.Core.Platforms.Architectures
             {
                 var low = (nint)from > StubReach ? (nint)from - StubReach : 0;
                 var request = new PositionedAllocationRequest(from, low, (nint)from + StubReach,
-                    new(BranchRegisterKind.Instance.Size) { Executable = true });
+                    new(BranchRegisterKind.SequenceSize) { Executable = true });
 
                 if (!system.MemoryAllocator.TryAllocateInRange(request, out stub))
                 {
@@ -499,11 +510,11 @@ namespace MonoMod.Core.Platforms.Architectures
                 var stub = (IAllocatedMemory)data;
 
                 // the stub is written before the branch to it
-                Span<byte> stubCode = stackalloc byte[BranchRegisterKind.Instance.Size];
-                _ = BranchRegisterKind.Instance.GetBytes(stub.BaseAddress, to, stubCode, null, out _);
+                Span<byte> stubCode = stackalloc byte[BranchRegisterKind.SequenceSize];
+                BranchRegisterKind.WriteSequence(stubCode, to);
                 system.PatchData(PatchTargetKind.Executable, stub.BaseAddress, stubCode, default);
 
-                Unsafe.WriteUnaligned(ref buffer[0], Arm64CodeRelocator.EncodeDirectBranch((ulong)stub.BaseAddress, (ulong)from));
+                DirectBranchKind.WriteBranch(buffer, from, stub.BaseAddress);
 
                 allocHandle = stub;
                 return Size;
@@ -524,9 +535,8 @@ namespace MonoMod.Core.Platforms.Architectures
 
                 if (origInfo.InternalKind == this)
                 {
-                    Span<byte> target = stackalloc byte[sizeof(ulong)];
-                    Unsafe.WriteUnaligned(ref target[0], (ulong)to);
-                    system.PatchData(PatchTargetKind.Executable, (nint)stub.BaseAddress + StubTargetOffset, target, default);
+                    var target = MemoryMarshal.AsBytes([(ulong)to]);
+                    system.PatchData(PatchTargetKind.Executable, (nint)stub.BaseAddress + BranchRegisterKind.TargetOffset, target, default);
 
                     needsRepatch = false;
                     disposeOldAlloc = false;
