@@ -358,7 +358,7 @@ namespace MonoMod.UnitTest.Core
 
                     // followed by a jump back to the first instruction after the block
                     var tail = alt.Slice(length);
-                    long jumpTarget = tail[0] switch
+                    var jumpTarget = tail[0] switch
                     {
                         0xE9 => (long)altEntry + length + 5 + BitConverter.ToInt32(tail.Slice(1, 4).ToArray(), 0),
                         0xFF when tail[1] == 0x25 && BitConverter.ToInt32(tail.Slice(2, 4).ToArray(), 0) == 0
