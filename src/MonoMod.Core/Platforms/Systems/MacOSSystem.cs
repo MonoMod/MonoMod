@@ -1,11 +1,12 @@
-﻿using MonoMod.Core.Interop;
-using MonoMod.Core.Platforms.Memory;
+﻿using MonoMod.Core.Platforms.Memory;
 using MonoMod.Core.Utils;
 using MonoMod.Utils;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Reflection;
 using static MonoMod.Core.Interop.OSX;
 
@@ -549,15 +550,68 @@ namespace MonoMod.Core.Platforms.Systems
             return IntPtr.Zero;
         }
 
-        private static ReadOnlySpan<byte> NEHTempl => "/tmp/mm-exhelper.dylib.XXXXXX"u8;
-
         private sealed class MacOSNativeLibDrop : PosixNativeLibraryDrop
         {
             public static readonly MacOSNativeLibDrop Instance = new();
 
             protected override void CloseFileDescriptor(nint fd)
             {
-                _ = OSX.Close((int)fd);
+                _ = Close((int)fd);
+            }
+
+            protected override unsafe void CopyToFd(Stream sourceStream, nint fd)
+            {
+                // write loop
+                var buf = ArrayPool<byte>.Shared.Rent(8192);
+
+                int read;
+                while (true)
+                {
+                    read = sourceStream.Read(buf, 0, buf.Length);
+                    if (read == 0) break;
+
+                    var offs = 0;
+                    while (offs < read)
+                    {
+                        nint wrote;
+                        fixed (byte* pBuf = buf)
+                        {
+                            wrote = Write((int)fd, (IntPtr)(pBuf + offs), read - offs);
+                        }
+                        if (wrote == -1)
+                        {
+                            var errno = Errno;
+                            var ex = new Win32Exception(errno);
+                            MMDbgLog.Error($"write({fd}) failed with errno={errno}: {ex}");
+                            throw ex;
+                        }
+                        if (wrote == 0)
+                        {
+                            throw new Win32Exception("zero-length write!");
+                        }
+                        offs += (int)wrote;
+                    }
+                }
+
+                ArrayPool<byte>.Shared.Return(buf);
+            }
+
+            protected override unsafe void Mkdtemp(Span<byte> template)
+            {
+                bool succeeded;
+                fixed (byte* pTmpl = template)
+                {
+                    var result = MkDTemp(pTmpl);
+                    succeeded = result != null;
+                }
+
+                if (!succeeded)
+                {
+                    var lastError = Errno;
+                    var ex = new Win32Exception(lastError);
+                    MMDbgLog.Error($"Could not create temp dir: {lastError} {ex}");
+                    throw ex;
+                }
             }
 
             protected override unsafe nint Mkstemp(Span<byte> template)
@@ -568,7 +622,7 @@ namespace MonoMod.Core.Platforms.Systems
 
                 if (fd == -1)
                 {
-                    var lastError = OSX.Errno;
+                    var lastError = Errno;
                     var ex = new Win32Exception(lastError);
                     MMDbgLog.Error($"Could not create temp file: {lastError} {ex}");
                     throw ex;
@@ -588,16 +642,16 @@ namespace MonoMod.Core.Platforms.Systems
                 _ => throw new NotImplementedException($"No exception helper for current arch")
             };
 
-            string fname;
+            IntPtr lib;
             using (var embedded = Assembly.GetExecutingAssembly().GetManifestResourceStream(soname))
             {
                 Helpers.Assert(embedded is not null);
-                fname = MacOSNativeLibDrop.Instance.DropLibrary(embedded, NEHTempl);
+                lib = MacOSNativeLibDrop.Instance.DropLibrary(embedded, soname);
             }
 
             return arch.Target is ArchitectureKind.Arm64
-                ? JitMemcpyHelper.CreateHelper(arch, fname)
-                : PosixExceptionHelper.CreateHelper(arch, fname);
+                ? JitMemcpyHelper.CreateHelper(arch, lib)
+                : PosixExceptionHelper.CreateHelper(arch, lib);
         }
 
         private sealed class JitMemcpyHelper : PosixExceptionHelper
@@ -612,21 +666,12 @@ namespace MonoMod.Core.Platforms.Systems
                 mmch_jit_hook_config = jitCfg;
             }
 
-            public static new JitMemcpyHelper CreateHelper(IArchitecture arch, string filename, bool deleteAfterLoad = true)
+            public static new JitMemcpyHelper CreateHelper(IArchitecture arch, IntPtr handle)
             {
                 // we've now got the file on disk, and we know its name. lets load it
-                var handle = DynDll.OpenLibrary(filename);
                 IntPtr eh_get_exception_ptr, eh_managed_to_native, eh_native_to_managed, mmch_jit_memcpy, mmch_jit_hook_config;
                 try
                 {
-                    // once the library's been opened, we can delete it
-                    if (deleteAfterLoad)
-                    {
-                        // note: File.Delete() forwards to `unlink(2)`, which removes the name but lets
-                        // existing fds (such as for the mapping we used to load the file) stay around.
-                        System.IO.File.Delete(filename);
-                    }
-
                     eh_get_exception_ptr = DynDll.GetExport(handle, nameof(eh_get_exception_ptr));
                     eh_managed_to_native = DynDll.GetExport(handle, nameof(eh_managed_to_native));
                     eh_native_to_managed = DynDll.GetExport(handle, nameof(eh_native_to_managed));

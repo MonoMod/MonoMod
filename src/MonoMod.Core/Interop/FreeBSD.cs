@@ -1,3 +1,4 @@
+using MonoMod.Utils;
 using System;
 using System.Runtime.InteropServices;
 
@@ -15,7 +16,9 @@ namespace MonoMod.Core.Interop
         public const Unix.MmapFlags MapFixedExcl = Unix.MmapFlags.Fixed | (Unix.MmapFlags)0x4000;
         public const Unix.SysconfName ScPageSize = (Unix.SysconfName)47;
         // Unix.PipeFlags.CloseOnExec is the Linux value
-        public const Unix.PipeFlags PipeCloseOnExec = (Unix.PipeFlags)0x100000;
+        public const Unix.OpenFlags PipeCloseOnExec = (Unix.OpenFlags)0x100000;
+
+        public static byte* ShmAnon => (byte*)(nint)1;
 
         private const int KernProcPid = 1;
         public const int KvmeProtRead = 0x1;
@@ -23,6 +26,55 @@ namespace MonoMod.Core.Interop
         // off_t is always 64 bits wide on FreeBSD
         [DllImport(Unix.LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mmap")]
         public static extern nint Mmap(IntPtr addr, nuint length, Unix.Protection prot, Unix.MmapFlags flags, int fd, long offset);
+
+        [DllImport(Unix.LibC, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ftruncate")]
+        public static extern int FTruncate(int fd, long length);
+
+        // FreeBSD's dynamic linker exports don't actually exist in any real shared library, and instead only exist in the ambient 
+        // global namespace. Trying to resolve them through libc or libdl only ever returns stubs that do not function.
+        public const nint RTLD_DEFAULT = -2;
+
+        // note: we can't use field here because we need the backing type to be IntPtr to not die on Mono
+        private static IntPtr pDlerror;
+        public static delegate* unmanaged[Cdecl]<byte*> Dlerror
+        {
+            get
+            {
+                if (pDlerror == IntPtr.Zero)
+                {
+                    // DynDll, on FreeBSD platforms, always forwards directly to NativeLibrary, which has
+                    // the correct behavior for us. 
+
+                    pDlerror = DynDll.GetExport(RTLD_DEFAULT, "dlerror");
+                }
+
+                return (delegate* unmanaged[Cdecl]<byte*>)pDlerror;
+            }
+        }
+        private static IntPtr pFdlopen;
+        public static delegate* unmanaged[Cdecl]<int, DlopenFlags, void*> Fdlopen
+        {
+            get
+            {
+                if (pFdlopen == IntPtr.Zero)
+                {
+                    // DynDll, on FreeBSD platforms, always forwards directly to NativeLibrary, which has
+                    // the correct behavior for us. 
+
+                    pFdlopen = DynDll.GetExport(RTLD_DEFAULT, "fdlopen");
+                }
+
+                return (delegate* unmanaged[Cdecl]<int, DlopenFlags, void*>)pFdlopen;
+            }
+        }
+
+        public enum DlopenFlags : int
+        {
+            RTLD_LAZY = 0x0001,
+            RTLD_NOW = 0x0002,
+            RTLD_LOCAL = 0x0000,
+            RTLD_GLOBAL = 0x0100,
+        }
 
         /// <summary>
         /// <c>struct dl_phdr_info</c>

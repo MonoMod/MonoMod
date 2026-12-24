@@ -1,6 +1,7 @@
 ﻿using MonoMod.Core.Interop;
 using MonoMod.Core.Platforms.Memory;
 using MonoMod.Core.Utils;
+using MonoMod.Interop;
 using MonoMod.Utils;
 using System;
 using System.Collections.Generic;
@@ -184,7 +185,7 @@ namespace MonoMod.Core.Platforms.Systems
                 // Open a temporary pipe for page probes
                 // This pipe gets leaked, but eh
                 var pipefd = stackalloc int[2];
-                if (Unix.Pipe2(pipefd, Unix.PipeFlags.CloseOnExec) == -1)
+                if (Unix.Pipe2(pipefd, Unix.OpenFlags.CloseOnExec) == -1)
                 {
                     throw new Win32Exception(Unix.Errno, "Failed to create pipe for page probes");
                 }
@@ -412,8 +413,6 @@ namespace MonoMod.Core.Platforms.Systems
         public INativeExceptionHelper? NativeExceptionHelper
             => Helpers.GetOrInitWithLock(ref lazyNativeExceptionHelper, nehInitLock, static self => self.CreateNativeExceptionHelper(), this);
 
-        private static ReadOnlySpan<byte> NEHTempl => "/tmp/mm-exhelper.so.XXXXXX"u8;
-
         private PosixExceptionHelper CreateNativeExceptionHelper()
         {
             Helpers.Assert(arch is not null);
@@ -425,20 +424,84 @@ namespace MonoMod.Core.Platforms.Systems
                 _ => throw new NotImplementedException($"No exception helper for current arch")
             };
 
-            string fname;
+            IntPtr lib;
             using (var embedded = Assembly.GetExecutingAssembly().GetManifestResourceStream(soname))
             {
                 Helpers.Assert(embedded is not null);
-                fname = UnixNativeLibraryDrop.Instance.DropLibrary(embedded, NEHTempl);
+                lib = LinuxNativeLibraryDrop.Instance.DropLibrary(embedded, soname);
             }
 
             if (arch.Target is ArchitectureKind.Arm64)
             {
                 // have extra clear cache helper we need
-                return ClearCacheExHelper.CreateHelper(arch, fname);
+                return ClearCacheExHelper.CreateHelper(arch, lib);
             }
 
-            return PosixExceptionHelper.CreateHelper(arch, fname);
+            return PosixExceptionHelper.CreateHelper(arch, lib);
+        }
+
+        private sealed class LinuxNativeLibraryDrop : UnixNativeLibraryDrop
+        {
+            public new static readonly LinuxNativeLibraryDrop Instance = new();
+
+            protected override nint OpenLibrary(nint fd, string? filePath)
+            {
+                // linux, in all cases we care about, has procfs, so if we don't already have a file path, go through this
+                return base.OpenLibrary(fd, filePath ?? $"/proc/self/fd/{fd}");
+            }
+
+            protected override unsafe nint CreateTempFd(string fileName, out string? filePath)
+            {
+                // try memfd (available since linux 3.17)
+
+                MMDbgLog.Trace($"Trying memfd to drop {fileName}");
+                var bytes = Xplat.MarshalToUtf8(fileName);
+                int fd;
+                fixed (byte* pBytes = bytes)
+                {
+                    fd = Linux.MemfdCreate(pBytes, Linux.MemfdFlags.CloExec | Linux.MemfdFlags.Exec);
+                }
+                Xplat.FreeMarshalledArray(bytes);
+
+                if (fd != -1)
+                {
+                    // succeeded, return
+                    filePath = null;
+                    return fd;
+                }
+
+                MMDbgLog.Warning($"Memfd failed with errno={Unix.Errno}, using normal tempfs");
+                return base.CreateTempFd(fileName, out filePath);
+            }
+
+            protected override unsafe nint LockFileContent(nint fd)
+            {
+                // reopen the fd as readonly
+
+                MMDbgLog.Trace($"Reopening {fd:X} as readonly");
+
+                var bytes = Xplat.MarshalToUtf8($"/proc/self/fd/{fd}");
+                int newFd;
+                fixed (byte* pBytes = bytes)
+                {
+                    newFd = Unix.Open(pBytes, Unix.OpenFlags.ReadOnly | Unix.OpenFlags.CloseOnExec);
+                }
+                Xplat.FreeMarshalledArray(bytes);
+
+                if (newFd == -1)
+                {
+                    // reopen failed, don't replace old
+                    var errno = Unix.Errno;
+                    MMDbgLog.Warning($"Reopen failed with errno={errno}");
+                }
+                else
+                {
+                    CloseFileDescriptor(fd);
+                    fd = newFd;
+                }
+
+                return fd;
+            }
         }
 
         private sealed class ClearCacheExHelper : PosixExceptionHelper
@@ -450,21 +513,11 @@ namespace MonoMod.Core.Platforms.Systems
                 this.clearCache = clearCache;
             }
 
-            public static new ClearCacheExHelper CreateHelper(IArchitecture arch, string filename, bool deleteAfterLoad = true)
+            public static new ClearCacheExHelper CreateHelper(IArchitecture arch, IntPtr handle)
             {
-                // we've now got the file on disk, and we know its name. lets load it
-                var handle = DynDll.OpenLibrary(filename);
                 IntPtr eh_get_exception_ptr, eh_managed_to_native, eh_native_to_managed, mmh_clear_cache;
                 try
                 {
-                    // once the library's been opened, we can delete it
-                    if (deleteAfterLoad)
-                    {
-                        // note: File.Delete() forwards to `unlink(2)`, which removes the name but lets
-                        // existing fds (such as for the mapping we used to load the file) stay around.
-                        System.IO.File.Delete(filename);
-                    }
-
                     eh_get_exception_ptr = DynDll.GetExport(handle, nameof(eh_get_exception_ptr));
                     eh_managed_to_native = DynDll.GetExport(handle, nameof(eh_managed_to_native));
                     eh_native_to_managed = DynDll.GetExport(handle, nameof(eh_native_to_managed));
