@@ -1,6 +1,7 @@
 ﻿extern alias New;
 
 using MonoMod.Cil;
+using MonoMod.Utils;
 using New::MonoMod.RuntimeDetour;
 using System;
 using System.Linq;
@@ -183,6 +184,30 @@ namespace MonoMod.UnitTest
                     EmitThrowEx(c);
                 })
             );
+        }
+
+        [Fact]
+        public void TestEmitBrachToNextPreserved()
+        {
+            using var dmd = new DynamicMethodDefinition("...", null, []);
+            using var ctx = new ILContext(dmd.Definition);
+
+            ctx.Invoke(ctx =>
+            {
+                var cursor = new ILCursor(ctx);
+
+                // setup
+                cursor.EmitRet();
+                cursor.Goto(0);
+
+                // branch-to-next
+                cursor.EmitBr(cursor.Next);
+            });
+
+            // now inspect the generated instruction
+            var ins = ctx.Instrs[0];
+            Assert.NotEqual(ins, ins.Operand); // the instruction is not its own target
+            Assert.Equal(ctx.Instrs[1], ins.Operand); // the next instruciton is
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

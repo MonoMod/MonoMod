@@ -507,16 +507,7 @@ namespace MonoMod.Cil
         /// <param name="inst">The instruction to target</param>
         /// <returns>The created label</returns>
         public ILLabel MarkLabel(Instruction inst)
-        {
-            var label = Context.DefineLabel();
-            if (inst == Next)
-            {
-                MarkLabel(label);
-                return label;
-            }
-            label.Target = inst;
-            return label;
-        }
+            => Context.DefineLabel(inst);
 
         /// <summary>
         /// Create a new label targetting the current position (<c>label.Target = Next</c>) and moves after it.
