@@ -29,7 +29,12 @@ namespace MonoMod.Utils
             if (minfo is null)
                 return false;
 
-            var mrefDecl = mref.DeclaringType;
+            var mrefDecl = (mref switch
+            {
+                IModifierType modmref => modmref.ElementType,
+                _ => mref,
+            }).DeclaringType;
+
             if (mrefDecl?.FullName == "<Module>")
                 mrefDecl = null;
 
