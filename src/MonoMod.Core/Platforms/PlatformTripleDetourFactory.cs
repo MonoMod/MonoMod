@@ -17,7 +17,7 @@ using Lock = object;
 
 namespace MonoMod.Core.Platforms
 {
-    internal sealed class PlatformTripleDetourFactory : IDetourFactory
+    internal sealed partial class PlatformTripleDetourFactory : IDetourFactory
     {
         private readonly PlatformTriple triple;
 
@@ -407,6 +407,8 @@ namespace MonoMod.Core.Platforms
             var target = triple.GetIdentifiable(request.Target);
 
             ManagedCoreDetour detour;
+            SharedGenericCode sharedCode = default;
+            var isShared = triple.Runtime is IGenericSharingRuntime sharingRuntime && sharingRuntime.TryGetSharedCode(source, out sharedCode);
             if (triple.SupportedFeatures.Has(RuntimeFeature.HasRuntimeAsync)
                 // runtime supports runtime async, we need to check for that so we can do the right thing in that case
                 && triple.Runtime.TryGetRuntimeAsyncInfo(source, out var srcAsyncInfo)
@@ -431,11 +433,22 @@ namespace MonoMod.Core.Platforms
                     Helpers.Assert(triple.Runtime.TryGetRuntimeAsyncInfo(asyncDst, out tgtAsyncInfo));
                 }
 
-                detour = CreateAsyncDetour(
-                    source, srcAsyncInfo,
-                    target,
-                    ordinaryDst,
-                    asyncDst, tgtAsyncInfo);
+                if (isShared)
+                {
+                    detour = CreateSharedGenericDetour(source, sharedCode, target, srcAsyncInfo.AsyncVariant, asyncDst, tgtAsyncInfo.AsyncVariant);
+                }
+                else
+                {
+                    detour = CreateAsyncDetour(
+                        source, srcAsyncInfo,
+                        target,
+                        ordinaryDst,
+                        asyncDst, tgtAsyncInfo);
+                }
+            }
+            else if (isShared)
+            {
+                detour = CreateSharedGenericDetour(source, sharedCode, target);
             }
             else
             {
@@ -838,8 +851,9 @@ namespace MonoMod.Core.Platforms
                         }
                         // See the comment above in the callback for OrdinaryManagedDetourBox.
                         // Here at least we CAN guarantee that we get the async variant correctly, (and *in practice* we also have the ordinary variant
-                        // too, but...) so if we recieve a callback for a variant that ISN'T the async variant, we assume it is the ordinary variant.
-                        else //if (handle == SrcAsyncInfo.NormalVariant)
+                        // too, but...) so if we recieve a callback for a variant that ISN'T the async variant, we assume it is the ordinary variant,
+                        // unless it takes a continuation like the return-dropping thunk of a covariant override.
+                        else if (!Triple.Runtime.GetMethodAbiFlags(MethodAbiUsage.NormalEntry, method, handle).Has(MethodAbiFlags.HasAsyncContinuation))
                         {
                             // recompiling the normal variant
                             var to = NormalRealDstHandle.GetFunctionPointer();

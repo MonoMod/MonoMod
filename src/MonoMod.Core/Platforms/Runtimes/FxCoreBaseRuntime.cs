@@ -9,7 +9,7 @@ using DynamicMethod = System.Reflection.Emit.DynamicMethod;
 
 namespace MonoMod.Core.Platforms.Runtimes
 {
-    internal abstract class FxCoreBaseRuntime : IRuntime
+    internal abstract partial class FxCoreBaseRuntime : IRuntime
     {
         public abstract RuntimeKind Target { get; }
 
@@ -204,7 +204,7 @@ namespace MonoMod.Core.Platforms.Runtimes
         public virtual MethodAbiFlags GetMethodAbiFlags(MethodAbiUsage usage, MethodBase method, RuntimeMethodHandle handle = default)
         {
             // The only flag this base impl cares about is the generic context, for now
-            return MethodRequiresGenericContext(method, handle) && usage is MethodAbiUsage.RealMethodBody ? MethodAbiFlags.HasGenericContext : 0;
+            return usage is MethodAbiUsage.RealMethodBody && MethodRequiresGenericContext(method, handle) ? MethodAbiFlags.HasGenericContext : 0;
         }
 
         public virtual void EmitAbiFixupEpilog(ILProcessor il, MethodAbi abi) { }
@@ -415,7 +415,11 @@ namespace MonoMod.Core.Platforms.Runtimes
                 handle = GetMethodHandle(method);
             }
 
-            RuntimeHelpers.PrepareMethod(handle);
+            // .NET Framework needs the instantiation to prepare shared generic code, and crashes on __Canon instantiations in NGEN images
+            if (!IsSharedGenericCode(method, out _, out _))
+            {
+                RuntimeHelpers.PrepareMethod(handle);
+            }
             Helpers.Assert(TryInvokeBclCompileMethod(handle));
 
             if (method.IsVirtual && (method.DeclaringType?.IsValueType ?? false))
