@@ -6,7 +6,7 @@ namespace MonoMod.Core.Platforms.Architectures.AltEntryFactories
     internal sealed class Arm64AltEntryFactory : IAltEntryFactory
     {
         // Direct branches reach ±128MiB. Keeping the new code within that of the original lets every branch out of it be direct,
-        // which avoids clobbering x16 and is required on BTI-guarded pages, where indirect branches must land on BTI instructions.
+        // which avoids clobbering a register and is required on BTI-guarded pages, where indirect branches must land on BTI instructions.
         // The margin leaves room for the code itself and for branches out of the block that go slightly past the original.
         private const int DirectBranchReach = (128 << 20) - (1 << 20);
 

@@ -60,24 +60,25 @@ namespace MonoMod.Core.Platforms.Architectures.AltEntryFactories
     /// </summary>
     /// <remarks>
     /// <para>Branches use their own encoding while their target is in range, then a direct <c>B</c> (±128MiB), and only then an indirect
-    /// branch through <c>x16</c>. Indirect branches clobber <c>x16</c>, and fault on BTI-guarded pages when the target is not a landing
-    /// pad, so callers should place the new block within direct-branch range of the original whenever possible.</para>
+    /// branch through <c>x16</c>, or through <c>x17</c> or <c>x9</c> if the block writes to <c>x16</c>. Indirect branches clobber that
+    /// register, and fault on BTI-guarded pages when the target is not a landing pad, so callers should place the new block within
+    /// direct-branch range of the original whenever possible.</para>
     /// <para>Address materialization preserves other general-purpose registers on successful completion. Out-of-range SIMD and XZR literal loads use x17 and restore it from a stack spill after the load.</para>
     /// </remarks>
     public static class Arm64CodeRelocator
     {
         private const uint Nop = 0xD503201F;
         private const uint BranchOpcode = 0x14000000;
-        private const uint BrX16 = 0xD61F0200;
-        private const uint BlrX16 = 0xD63F0200;
-        private const uint LdrLiteralX16 = 0x58000000 | 16;
+        private const uint Br = 0xD61F0000;
+        private const uint Blr = 0xD63F0000;
+        private const uint LdrLiteralX = 0x58000000;
         private const uint SubSp16 = 0xD10043FF;
         private const uint AddSp16 = 0x910043FF;
         private const uint StrX17Sp = 0xF90003F1;
         private const uint LdrX17Sp = 0xF94003F1;
         private const int ScratchRegister = 17;
 
-        private const int BranchAbsoluteSize = 16; // ldr x16, #8 ; br x16 ; .quad target (plus an alignment nop if needed)
+        private const int BranchAbsoluteSize = 16; // ldr xN, #8 ; br xN ; .quad target (plus an alignment nop if needed)
         private const int BranchLinkAbsoluteSize = 20; // ldr x16, #12 ; blr x16 ; b #12 ; .quad target (plus an alignment nop if needed)
 
         /// <summary>
@@ -173,6 +174,7 @@ namespace MonoMod.Core.Platforms.Architectures.AltEntryFactories
         /// followed by a branch back to the instruction after the block.
         /// </summary>
         /// <returns>The number of bytes written to <paramref name="output"/>.</returns>
+        /// <exception cref="InvalidOperationException">An indirect branch is needed, but the block writes to every register it could use.</exception>
         public static int Encode(ulong srcPc, Span<Arm64Instruction> insns, ulong dstPc, Span<byte> output)
         {
             if ((srcPc & 3) != 0 || (dstPc & 3) != 0)
@@ -208,15 +210,56 @@ namespace MonoMod.Core.Platforms.Architectures.AltEntryFactories
             if (output.Length < totalSize)
                 throw new ArgumentException($"Output buffer is too small; {totalSize} bytes are required", nameof(output));
 
+            var branchRegister = FindBranchRegister(insns);
             for (var i = 0; i < insns.Length; i++)
             {
                 ref readonly var insn = ref insns[i];
                 var target = insn.TargetIndex >= 0 ? dstPc + (ulong)insns[insn.TargetIndex].NewOffset : insn.Target;
-                Emit(insn, target, dstPc + (ulong)insn.NewOffset, output.Slice(insn.NewOffset));
+                Emit(insn, target, dstPc + (ulong)insn.NewOffset, branchRegister, output.Slice(insn.NewOffset));
             }
-            Emit(back, back.Target, dstPc + (ulong)offset, output.Slice(offset));
+            Emit(back, back.Target, dstPc + (ulong)offset, branchRegister, output.Slice(offset));
 
             return totalSize;
+        }
+
+        // Indirect branches can land in the middle of the original function, so they must not go through a register which the block sets.
+        // x16, x17 and x9 hold nothing on entry to a function; x9 is also the register which detours clobber.
+        private static int FindBranchRegister(ReadOnlySpan<Arm64Instruction> insns)
+        {
+            var written = 0u;
+            for (var i = 0; i < insns.Length; i++)
+                written |= GetWrittenRegisters(insns[i]);
+
+            return (written & (1u << 16)) == 0 ? 16
+                : (written & (1u << 17)) == 0 ? 17
+                : (written & (1u << 9)) == 0 ? 9
+                : -1;
+        }
+
+        // A bit mask of the registers which an instruction may set, except for rare extra destinations (such as in MRRS and LD64B). When in
+        // doubt, Rd / Rt counts. Registers which are only updated in place (such as a base with writeback) must have been set earlier.
+        private static uint GetWrittenRegisters(in Arm64Instruction insn)
+        {
+            var raw = insn.Raw;
+            if (insn.Kind is Arm64RelocKind.Branch or Arm64RelocKind.BranchLink or Arm64RelocKind.ConditionalBranch or Arm64RelocKind.Prefetch
+                || (raw & 0x0E000000) == 0x0C000000 // SIMD/FP loads and stores
+                || (raw & 0x3A400000) == 0x28000000) // STP / STNP
+            {
+                return 0;
+            }
+
+            var written = 1u << (int)(raw & 0x1F); // Rd / Rt
+            if ((raw & 0x3E000000) == 0x28000000)
+            {
+                // LDP / LDPSW / LDNP: Rt2
+                written |= 1u << (int)((raw >> 10) & 0x1F);
+            }
+            else if ((raw & 0x3F000000) == 0x08000000)
+            {
+                // exclusive loads and stores: Rt2, and the status register Rs
+                written |= (1u << (int)((raw >> 10) & 0x1F)) | (1u << (int)((raw >> 16) & 0x1F));
+            }
+            return written;
         }
 
         private static void ChooseForm(ref Arm64Instruction insn, ulong pc)
@@ -304,7 +347,7 @@ namespace MonoMod.Core.Platforms.Architectures.AltEntryFactories
             };
         }
 
-        private static void Emit(in Arm64Instruction insn, ulong target, ulong pc, Span<byte> dst)
+        private static void Emit(in Arm64Instruction insn, ulong target, ulong pc, int branchRegister, Span<byte> dst)
         {
             var raw = insn.Raw;
             var rd = (int)(raw & 0x1F);
@@ -332,11 +375,12 @@ namespace MonoMod.Core.Platforms.Architectures.AltEntryFactories
             switch (insn.Kind)
             {
                 case Arm64RelocKind.Branch:
-                    EmitBranchAbsolute(dst, target, link: false, insn.AlignLiteral);
+                    EmitBranchAbsolute(dst, target, branchRegister, link: false, insn.AlignLiteral);
                     return;
 
                 case Arm64RelocKind.BranchLink:
-                    EmitBranchAbsolute(dst, target, link: true, insn.AlignLiteral);
+                    // calls may always clobber x16
+                    EmitBranchAbsolute(dst, target, register: 16, link: true, insn.AlignLiteral);
                     return;
 
                 case Arm64RelocKind.ConditionalBranch:
@@ -359,7 +403,7 @@ namespace MonoMod.Core.Platforms.Architectures.AltEntryFactories
                     if (insn.Form == Arm64Form.SkipDirect)
                         Write(dst, head, EncodeBranch(BranchOpcode, target, pc + (ulong)head));
                     else
-                        EmitBranchAbsolute(dst.Slice(head), target, link: false, insn.AlignLiteral);
+                        EmitBranchAbsolute(dst.Slice(head), target, branchRegister, link: false, insn.AlignLiteral);
                     return;
                 }
 
@@ -414,8 +458,12 @@ namespace MonoMod.Core.Platforms.Architectures.AltEntryFactories
             throw new InvalidOperationException($"Invalid form {insn.Form} for {insn.Kind}");
         }
 
-        private static void EmitBranchAbsolute(Span<byte> dst, ulong target, bool link, bool align)
+        private static void EmitBranchAbsolute(Span<byte> dst, ulong target, int register, bool link, bool align)
         {
+            if (register < 0)
+                throw new InvalidOperationException($"No register is free for an indirect branch to 0x{target:x16}");
+
+            var rt = (uint)register;
             var pos = 0;
             if (align)
             {
@@ -425,17 +473,17 @@ namespace MonoMod.Core.Platforms.Architectures.AltEntryFactories
 
             if (link)
             {
-                // ldr x16, #12 ; blr x16 ; b #12 ; .quad target
-                Write(dst, pos, LdrLiteralX16 | (3u << 5));
-                Write(dst, pos + 4, BlrX16);
+                // ldr xN, #12 ; blr xN ; b #12 ; .quad target
+                Write(dst, pos, LdrLiteralX | (3u << 5) | rt);
+                Write(dst, pos + 4, Blr | (rt << 5));
                 Write(dst, pos + 8, BranchOpcode | 3u);
                 WriteUInt64(dst, pos + 12, target);
             }
             else
             {
-                // ldr x16, #8 ; br x16 ; .quad target
-                Write(dst, pos, LdrLiteralX16 | (2u << 5));
-                Write(dst, pos + 4, BrX16);
+                // ldr xN, #8 ; br xN ; .quad target
+                Write(dst, pos, LdrLiteralX | (2u << 5) | rt);
+                Write(dst, pos + 4, Br | (rt << 5));
                 WriteUInt64(dst, pos + 8, target);
             }
         }

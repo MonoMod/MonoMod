@@ -329,6 +329,105 @@ namespace MonoMod.UnitTest.Core
             Assert.Equal(source + 4, ReadArm64UInt64(code, 6));
         }
 
+        [Fact]
+        public void Arm64FarBranchBackKeepsSystemCallNumberInX16()
+        {
+            // the start of ptrace on macOS; the next instruction is svc #0x80, which takes the system call number from x16
+            const ulong source = 0x180000000;
+            const ulong destination = source + 0x100000000;
+            var code = RelocateArm64([
+                0x90000009, // adrp x9, source page
+                0x91000129, // add x9, x9, #0
+                0xB900013F, // str wzr, [x9]
+                0xD2800350, // mov x16, #26
+            ], source, destination);
+
+            Assert.Equal(8, code.Length);
+            Assert.Equal(source, Arm64AdrTarget(code[0], destination, page: true)); // adrp x9, source page
+            Assert.Equal(9u, code[0] & 0x1F);
+            Assert.Equal(0x91000129u, code[1]); // add x9, x9, #0
+            Assert.Equal(0xB900013Fu, code[2]); // str wzr, [x9]
+            Assert.Equal(0xD2800350u, code[3]); // mov x16, #26
+            AssertArm64IndirectBranch(code, 4, 17, source + 16);
+        }
+
+        [Theory]
+        [InlineData(16, new uint[] { 0x14000010 })] // b source + 0x40; the low bits are part of the offset, not a register
+        [InlineData(16, new uint[] { 0xAA1003E0 })] // mov x0, x16
+        [InlineData(16, new uint[] { 0xA9BF27E8, 0xA9BF47F0 })] // stp x8, x9, [sp, #-16]! ; stp x16, x17, [sp, #-16]!
+        [InlineData(16, new uint[] { 0xD8000110 })] // prfm pstl1keep, [pc, #0x20]
+        [InlineData(16, new uint[] { 0x3DC00030 })] // ldr q16, [x1]
+        [InlineData(17, new uint[] { 0x2A0003F0 })] // mov w16, w0
+        [InlineData(17, new uint[] { 0x58000110 })] // ldr x16, [pc, #0x20]
+        [InlineData(17, new uint[] { 0xA94043E0 })] // ldp x0, x16, [sp]
+        [InlineData(17, new uint[] { 0xC87F4020 })] // ldxp x0, x16, [x1]
+        [InlineData(17, new uint[] { 0xC8107C01 })] // stxr w16, x1, [x0]
+        [InlineData(9, new uint[] { 0xA9404410 })] // ldp x16, x17, [x0]
+        [InlineData(9, new uint[] { 0x90000010, 0xF9400211, 0x91000210, 0xD61F0220 })] // adrp x16, source page ; ldr x17, [x16] ; add x16, x16, #0 ; br x17
+        public void Arm64FarBranchBackUsesRegisterNotSetByBlock(int expectedRegister, uint[] block)
+        {
+            const ulong source = 0x10000000;
+            var code = RelocateArm64(block, source, source + 0x200000000);
+
+            AssertArm64IndirectBranch(code, code.Length - 4, expectedRegister, source + (ulong)(block.Length * 4));
+        }
+
+        [Theory]
+        [InlineData(0xB40007E0u, 0xB50000A0u)] // cbz x0, source + 0x100: becomes cbnz x0 over the long branch
+        [InlineData(0x1400003Fu, 0xD503201Fu)] // b source + 0x100: nop to align the branch literal
+        public void Arm64FarBranchOutOfBlockUsesRegisterNotSetByBlock(uint branch, uint expectedHead)
+        {
+            const ulong source = 0x10000000;
+            var code = RelocateArm64([
+                0xD2800350, // mov x16, #26
+                branch,
+            ], source, source + 0x200000000);
+
+            Assert.Equal(10, code.Length);
+            Assert.Equal(0xD2800350u, code[0]); // mov x16, #26
+            Assert.Equal(expectedHead, code[1]);
+            AssertArm64IndirectBranch(code, 2, 17, source + 0x100);
+            AssertArm64IndirectBranch(code, 6, 17, source + 8);
+        }
+
+        [Fact]
+        public void Arm64FarCallKeepsUsingX16()
+        {
+            const ulong source = 0x10000000;
+            var code = RelocateArm64([
+                0xD2800350, // mov x16, #26
+                0x9400003F, // bl source + 0x100
+            ], source, source + 0x200000000);
+
+            Assert.Equal(10, code.Length);
+            Assert.Equal(0xD2800350u, code[0]); // mov x16, #26
+            Assert.Equal(0x58000070u, code[1]); // ldr x16, #12
+            Assert.Equal(0xD63F0200u, code[2]); // blr x16
+            Assert.Equal(0x14000003u, code[3]); // b over the literal
+            Assert.Equal(source + 0x100, ReadArm64UInt64(code, 4)); // call literal
+            AssertArm64IndirectBranch(code, 6, 17, source + 8);
+        }
+
+        [Fact]
+        public void Arm64RejectsFarBranchBackWithoutFreeRegister()
+        {
+            const ulong source = 0x10000000;
+            uint[] block = [
+                0xD2800030, // mov x16, #1
+                0xD2800051, // mov x17, #2
+                0xD2800069, // mov x9, #3
+            ];
+
+            Assert.Throws<InvalidOperationException>(() => RelocateArm64(block, source, source + 0x200000000));
+
+            // a direct branch needs no register
+            const ulong nearDestination = source + 0x200000;
+            var code = RelocateArm64(block, source, nearDestination);
+            Assert.Equal(4, code.Length);
+            Assert.Equal(block, code.AsSpan(0, 3).ToArray());
+            Assert.Equal(source + 12, Arm64BranchTarget(code[3], nearDestination + 12, 26, 0)); // branch to continuation
+        }
+
         private static byte[] RelocateX86(byte[] instructions, ulong source, ulong destination, int minLength, bool is64)
         {
             var code = new byte[minLength + 15];
@@ -353,6 +452,13 @@ namespace MonoMod.UnitTest.Core
             for (var i = 0; i < words.Length; i++)
                 words[i] = ReadUInt32(output, i * 4);
             return words;
+        }
+
+        private static void AssertArm64IndirectBranch(uint[] code, int offset, int register, ulong target)
+        {
+            Assert.Equal(0x58000040u | (uint)register, code[offset]); // ldr xN, #8
+            Assert.Equal(0xD61F0000u | ((uint)register << 5), code[offset + 1]); // br xN
+            Assert.Equal(target, ReadArm64UInt64(code, offset + 2)); // branch literal
         }
 
         private static ulong X86Rel32Target(byte[] code, int displacementOffset, ulong instructionEnd)
