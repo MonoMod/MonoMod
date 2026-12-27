@@ -363,6 +363,9 @@ namespace MonoMod.UnitTest.Core
         [InlineData(17, new uint[] { 0xC87F4020 })] // ldxp x0, x16, [x1]
         [InlineData(17, new uint[] { 0xC8107C01 })] // stxr w16, x1, [x0]
         [InlineData(9, new uint[] { 0xA9404410 })] // ldp x16, x17, [x0]
+        [InlineData(10, new uint[] { 0xA9404410, 0xD2800029 })] // ldp x16, x17, [x0] ; mov x9, #1
+        [InlineData(12, new uint[] { 0xA9404410, 0xA9402809, 0xA940380D, 0xD280002F })] // ldp x16, x17 ; ldp x9, x10 ; ldp x13, x14 ; mov x15, #1
+        [InlineData(11, new uint[] { 0xA9404410, 0xA9402809, 0xA940380D, 0xA940300F })] // ldp x16, x17 ; ldp x9, x10 ; ldp x13, x14 ; ldp x15, x12
         [InlineData(9, new uint[] { 0x90000010, 0xF9400211, 0x91000210, 0xD61F0220 })] // adrp x16, source page ; ldr x17, [x16] ; add x16, x16, #0 ; br x17
         public void Arm64FarBranchBackUsesRegisterNotSetByBlock(int expectedRegister, uint[] block)
         {
@@ -409,23 +412,22 @@ namespace MonoMod.UnitTest.Core
         }
 
         [Fact]
-        public void Arm64RejectsFarBranchBackWithoutFreeRegister()
+        public void Arm64FarBranchBackUsesX16WithoutFreeRegister()
         {
             const ulong source = 0x10000000;
             uint[] block = [
-                0xD2800030, // mov x16, #1
-                0xD2800051, // mov x17, #2
-                0xD2800069, // mov x9, #3
+                0xA9404410, // ldp x16, x17, [x0]
+                0xA9402809, // ldp x9, x10, [x0]
+                0xA940380D, // ldp x13, x14, [x0]
+                0xA940300F, // ldp x15, x12, [x0]
+                0xD280002B, // mov x11, #1
             ];
+            var code = RelocateArm64(block, source, source + 0x200000000);
 
-            Assert.Throws<InvalidOperationException>(() => RelocateArm64(block, source, source + 0x200000000));
-
-            // a direct branch needs no register
-            const ulong nearDestination = source + 0x200000;
-            var code = RelocateArm64(block, source, nearDestination);
-            Assert.Equal(4, code.Length);
-            Assert.Equal(block, code.AsSpan(0, 3).ToArray());
-            Assert.Equal(source + 12, Arm64BranchTarget(code[3], nearDestination + 12, 26, 0)); // branch to continuation
+            Assert.Equal(10, code.Length);
+            Assert.Equal(block, code.AsSpan(0, 5).ToArray());
+            Assert.Equal(0xD503201Fu, code[5]); // nop to align the branch literal
+            AssertArm64IndirectBranch(code, 6, 16, source + 20);
         }
 
         private static byte[] RelocateX86(byte[] instructions, ulong source, ulong destination, int minLength, bool is64)

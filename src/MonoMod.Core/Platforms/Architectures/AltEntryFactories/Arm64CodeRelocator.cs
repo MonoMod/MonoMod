@@ -223,17 +223,28 @@ namespace MonoMod.Core.Platforms.Architectures.AltEntryFactories
         }
 
         // Indirect branches can land in the middle of the original function, so they must not go through a register which the block sets.
-        // x16, x17 and x9 hold nothing on entry to a function; x9 is also the register which detours clobber.
+        // x9 to x17 are volatile and hold no arguments on entry to a function. x11 and x12 are last, because the runtime passes hidden
+        // values in them to some of its own code.
+        private static ReadOnlySpan<byte> BranchRegisters => [16, 17, 9, 10, 13, 14, 15, 12, 11];
+
+        // Returns -1 if the block sets all of them.
         private static int FindBranchRegister(ReadOnlySpan<Arm64Instruction> insns)
         {
             var written = 0u;
             for (var i = 0; i < insns.Length; i++)
+            {
                 written |= GetWrittenRegisters(insns[i]);
+            }
 
-            return (written & (1u << 16)) == 0 ? 16
-                : (written & (1u << 17)) == 0 ? 17
-                : (written & (1u << 9)) == 0 ? 9
-                : -1;
+            foreach (var register in BranchRegisters)
+            {
+                if ((written & (1u << register)) == 0)
+                {
+                    return register;
+                }
+            }
+
+            return -1;
         }
 
         // A bit mask of the registers which an instruction may set, except for rare extra destinations (such as in MRRS and LD64B). When in
@@ -461,7 +472,10 @@ namespace MonoMod.Core.Platforms.Architectures.AltEntryFactories
         private static void EmitBranchAbsolute(Span<byte> dst, ulong target, int register, bool link, bool align)
         {
             if (register < 0)
-                throw new InvalidOperationException($"No register is free for an indirect branch to 0x{target:x16}");
+            {
+                MMDbgLog.Warning($"No register is free for an indirect branch to 0x{target:x16}; it will clobber x16");
+                register = 16;
+            }
 
             var rt = (uint)register;
             var pos = 0;
