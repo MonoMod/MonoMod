@@ -647,7 +647,13 @@ namespace MonoMod.Cil
         /// <param name="targets">The instruction operand.</param>
         /// <returns>this</returns>
         public ILCursor Emit(OpCode opcode, Instruction[] targets)
-            => _Insert(IL.Create(opcode, targets));
+        {
+            var instr = IL.Create(opcode, targets);
+            // branch targets must be labels while in an ILContext, so that they can be matched and retargeted
+            instr.Operand = targets.Select(MarkLabel).ToArray();
+            return _Insert(instr);
+        }
+
         /// <summary>
         /// Emit a new instruction at this cursor's current position.
         /// </summary>
@@ -655,7 +661,12 @@ namespace MonoMod.Cil
         /// <param name="target">The instruction operand.</param>
         /// <returns>this</returns>
         public ILCursor Emit(OpCode opcode, Instruction target)
-            => _Insert(IL.Create(opcode, target));
+        {
+            var instr = IL.Create(opcode, target);
+            instr.Operand = MarkLabel(target);
+            return _Insert(instr);
+        }
+
         /// <summary>
         /// Emit a new instruction at this cursor's current position.
         /// </summary>
