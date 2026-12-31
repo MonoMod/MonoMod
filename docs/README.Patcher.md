@@ -1,7 +1,7 @@
 # Using MonoMod.Patcher
-Drop `MonoMod.exe`, all dependencies (Utils, cecil) and your patches into the game directory. Then, in your favorite shell (cmd, bash):
+Drop `MonoMod.Patcher.exe`, all dependencies (Utils, cecil) and your patches into the game directory. Then, in your favorite shell (cmd, bash):
 
-    MonoMod.exe Assembly.exe
+    MonoMod.Patcher.exe Assembly.exe
 
 MonoMod scans the directory for files named `[Assembly].*.mm.dll` and generates `MONOMODDED_[Assembly].exe`, which is the patched version of the assembly.
 
@@ -10,7 +10,7 @@ MonoMod scans the directory for files named `[Assembly].*.mm.dll` and generates 
 You've got `Celeste.exe` and want to patch the method `public override void Celeste.Player.Added(Scene scene)`.
 
 If you haven't created a mod project yet, create a shared C# library project called `Celeste.ModNameHere.mm`, targeting the same framework as `Celeste.exe`.  
-Add `Celeste.exe`, `MonoMod.exe` and all dependencies (.Utils, cecil) as assembly references.  
+Add `Celeste.exe`, `MonoMod.Patcher.exe` and all dependencies (.Utils, cecil) as assembly references.  
 *Note:* Make sure to set "Copy Local" to `False` on the game's assemblies. Otherwise your patch will ship with a copy of the game!
  
 ```cs
@@ -37,14 +37,14 @@ namespace Celeste {
 }
 ```
 
-Build `Celeste.ModNameHere.mm.dll`, copy it into the game's directory and run `MonoMod.exe Celeste.exe`, which generates `MONOMODDED_Celeste.exe`.  
+Build `Celeste.ModNameHere.mm.dll`, copy it into the game's directory and run `MonoMod.Patcher.exe Celeste.exe`, which generates `MONOMODDED_Celeste.exe`.  
 *Note:* This can be automated by a post-build step in your IDE and integrated in an installer, f.e. [Everest.Installer (GUI)](https://github.com/EverestAPI/Everest.Installer), [MiniInstaller (CLI)](https://github.com/EverestAPI/Everest/blob/master/MiniInstaller/Program.cs) or [PartialityLauncher (GUI)](https://github.com/PartialityModding/PartialityLauncher).
 
 To make patching easy, yet flexible, the MonoMod patcher offers a few extra features:
 
-- `MonoMod.MonoModRules` will be executed at patch time. Your rules can define relink maps (relinking methods, fields or complete assemblies), change the patch behavior per platform or [define custom modifiers](MonoMod/Modifiers/MonoModCustomAttribute.cs) to f.e. [modify a method on IL-level using cecil.](https://github.com/MonoMod/MonoMod/issues/15#issuecomment-344570625)
+- `MonoMod.MonoModRules` will be executed at patch time. Your rules can define relink maps (relinking methods, fields or complete assemblies), change the patch behavior per platform or [define custom modifiers](../src/MonoMod.Patcher/Modifiers/MonoModCustomAttribute.cs) to f.e. [modify a method on IL-level using cecil.](https://github.com/MonoMod/MonoMod/issues/15#issuecomment-344570625)
 - For types and methods, to be ignored by MonoMod (because of a superclass that is defined in another assembly and thus shouldn't be patched), use the `MonoModIgnore` attribute.
-- [Check the full list of standard modifiers with their descriptions](MonoMod/Modifiers), including "patch-time hooks", proxies via `[MonoModLinkTo]` and `[MonoModLinkFrom]`, conditinal patching via `[MonoModIfFlag]` + MonoModRules, and a few more. 
+- [Check the full list of standard modifiers with their descriptions](../src/MonoMod.Patcher/Modifiers), including "patch-time hooks", proxies via `[MonoModLinkTo]` and `[MonoModLinkFrom]`, conditinal patching via `[MonoModIfFlag]` + MonoModRules, and a few more. 
 
 ----
 
