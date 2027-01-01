@@ -1,5 +1,6 @@
 ﻿extern alias New;
 
+using Mono.Cecil.Cil;
 using MonoMod.Cil;
 using MonoMod.Utils;
 using New::MonoMod.RuntimeDetour;
@@ -208,6 +209,68 @@ namespace MonoMod.UnitTest
             var ins = ctx.Instrs[0];
             Assert.NotEqual(ins, ins.Operand); // the instruction is not its own target
             Assert.Equal(ctx.Instrs[1], ins.Operand); // the next instruciton is
+        }
+
+        [Fact]
+        public void TestEmitInstructionTargetMatchesAsLabel()
+        {
+            using var dmd = new DynamicMethodDefinition("...", null, [typeof(int)]);
+            using var ctx = new ILContext(dmd.Definition);
+
+            ctx.Invoke(ctx =>
+            {
+                var cursor = new ILCursor(ctx);
+                cursor.EmitNop();
+                cursor.EmitRet();
+                var targets = ctx.Instrs.ToArray();
+
+                cursor.Goto(0);
+                cursor.EmitLdarg0();
+                cursor.Emit(OpCodes.Switch, targets);
+                cursor.Emit(OpCodes.Br, targets[1]);
+
+                cursor.Goto(0);
+                ILLabel[] switchLabels = null;
+                ILLabel brLabel = null;
+                Assert.True(cursor.TryGotoNext(i => i.MatchSwitch(out switchLabels), i => i.MatchBr(out brLabel)));
+                Assert.Equal(targets, switchLabels.Select(l => l.Target));
+                Assert.Same(targets[1], brLabel.Target);
+            });
+        }
+
+        [Fact]
+        public void TestRemoveMovesTargetOfEmittedBranch()
+        {
+            using var dmd = new DynamicMethodDefinition("...", typeof(int), []);
+            using (var ctx = new ILContext(dmd.Definition))
+            {
+                ctx.Invoke(ctx =>
+                {
+                    var cursor = new ILCursor(ctx);
+                    cursor.EmitNop();
+                    cursor.EmitLdcI4(42);
+                    cursor.EmitRet();
+
+                    cursor.Goto(0);
+                    cursor.Emit(OpCodes.Br, cursor.Next);
+                    cursor.Remove();
+                });
+            }
+
+            Assert.Equal(42, dmd.Generate().Invoke(null, []));
+        }
+
+        [Fact]
+        public void TestEmitInstructionTargetChecksOpCode()
+        {
+            using var dmd = new DynamicMethodDefinition("...", null, []);
+            using var ctx = new ILContext(dmd.Definition);
+            var cursor = new ILCursor(ctx);
+            cursor.EmitRet();
+            var ret = ctx.Instrs[0];
+
+            Assert.Throws<ArgumentException>(() => cursor.Emit(OpCodes.Nop, ret));
+            Assert.Throws<ArgumentException>(() => cursor.Emit(OpCodes.Br, new[] { ret }));
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
